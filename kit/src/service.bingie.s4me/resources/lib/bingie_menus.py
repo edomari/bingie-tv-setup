@@ -1,0 +1,97 @@
+# -*- coding: utf-8 -*-
+"""Build Bingie's Skin Shortcuts menu files for the chosen Stream4Me sources.
+
+Pure Python (no Kodi modules): used by the add-on's service on the TV and by
+the PC installer, so both always write the same menus.
+
+    menus(presets, chosen) -> {file name: xml text}
+
+presets is the parsed sources.json; chosen is the ordered list of source ids
+(the first one gets the first rows).
+"""
+import base64, json  # noqa: E401
+from xml.sax.saxutils import escape
+
+try:
+    from urllib.parse import quote
+except ImportError:                       # Python 2 (old Kodi)
+    from urllib import quote
+
+MODULE = 'bingie_s4me'                    # the Stream4Me channel module of this kit
+RELOAD = '&reload=$INFO[Window(Home).Property(bingie_s4me_reload)]'
+
+
+def s4me(d):
+    return 'plugin://plugin.video.s4me/?' + quote(base64.b64encode(json.dumps(d).encode()).decode())
+
+
+def row_path(source, row):
+    return s4me({'channel': MODULE, 'action': 'widget', 'source': source, 'row': row})
+
+
+CONTINUE = (s4me({'channel': MODULE, 'action': 'widget', 'row': 'continue'}) + RELOAD)
+CONTINUE_LABEL = 'Continue watching'
+
+
+def shortcut(label, action, icon='', default_id=None):
+    d = '\t\t<defaultID>%s</defaultID>\n' % default_id if default_id else ''
+    return ('\t<shortcut>\n\t\t<label>%s</label>\n\t\t<label2 />\n%s\t\t<icon>%s</icon>\n'
+            '\t\t<thumb />\n\t\t<action>%s</action>\n\t</shortcut>\n'
+            % (escape(label), d, escape(icon), escape(action)))
+
+
+def defaults(prefix, n):
+    # keep Bingie's own default rows (resolved by the skin at runtime)
+    names = ['%s%s' % (prefix, i if i else '') for i in range(n)]
+    return [shortcut('$VAR[Def%sName]' % x, '$VAR[Def%sContent]' % x) for x in names]
+
+
+def doc(items):
+    return '<?xml version="1.0" encoding="utf-8"?>\n<shortcuts>\n%s</shortcuts>\n' % ''.join(items)
+
+
+def menus(presets, chosen):
+    srcs = presets['sources']
+    chosen = [s for s in chosen if s in srcs]
+
+    def row(s, r):
+        return shortcut('%s: %s' % (srcs[s]['name'], r['label']), row_path(s, r['id']))
+
+    def hub(kind):                       # every row of that kind, source by source
+        return [row(s, r) for s in chosen for r in srcs[s]['rows'] if r['kind'] == kind]
+
+    home = []                            # each source's home rows, in the configured order
+    for s in chosen:
+        by_id = {r['id']: r for r in srcs[s]['rows']}
+        home += [row(s, by_id[i]) for i in srcs[s].get('home', []) if i in by_id]
+
+    files = {
+        'skin.bingie-10000-1.DATA.xml': doc([shortcut(CONTINUE_LABEL, CONTINUE)] + home + defaults('Widget', 6)),
+        'skin.bingie-moviehub.DATA.xml': doc(hub('movie') + defaults('MovieHub', 3)),
+        'skin.bingie-tvshowhub.DATA.xml': doc([shortcut(CONTINUE_LABEL, CONTINUE)] + hub('tv') + defaults('TVShowHub', 3)),
+    }
+
+    # Side menu: Bingie's entries + one entry per source opening the full channel
+    side = [
+        shortcut('$LOCALIZE[137]', 'ActivateWindow(1109,return)', 'shortcuts/search.png'),
+        shortcut('$LOCALIZE[10000]', 'ActivateWindow(home,return)', 'shortcuts/home.png'),
+        shortcut('$LOCALIZE[31227]', 'ActivateWindow(1112,return)', 'shortcuts/new.png'),
+        shortcut('$LOCALIZE[31566]', 'ActivateWindow(1110,return)', 'shortcuts/tv.png', 'shows'),
+        shortcut('$LOCALIZE[342]', 'ActivateWindow(1111,return)', 'shortcuts/clapperboard.png', 'movies'),
+    ]
+    side += [shortcut(srcs[s]['name'], 'ActivateWindow(Videos,"%s",return)' % s4me({'channel': s, 'action': 'mainlist'}),
+                      'shortcuts/antenna.png') for s in chosen]
+    side += [
+        shortcut('$LOCALIZE[31025]', 'ActivateWindow(1119,return)', 'shortcuts/categories.png'),
+        shortcut('$LOCALIZE[31534]', 'ActivateWindow(1114,return)', 'shortcuts/mylist.png'),
+    ]
+    files['skin.bingie-mainmenu.DATA.xml'] = doc(side)
+
+    # Search window: one results row per source (Bingie appends the typed term), then the library
+    files['skin.bingie-searchmenu.DATA.xml'] = doc(
+        [shortcut(srcs[s]['name'], s4me({'channel': MODULE, 'action': 'search_row', 'source': s}) + '&text=')
+         for s in chosen]
+        + [shortcut('$LOCALIZE[342]', 'DefaultSearch-Movies'),
+           shortcut('$LOCALIZE[31566]', 'DefaultSearch-TvShows'),
+           shortcut('$LOCALIZE[20360]', 'DefaultSearch-Episodes')])
+    return files

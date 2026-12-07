@@ -1,0 +1,18 @@
+# build outputs and download caches
+kit/cache/
+kit/build/
+kit/dist/
+kit/menus/skinshortcuts/
+installer/dist/
+installer/build-win/
+# created when the installer runs (downloads, backups, log)
+installer/data/
+data/
+
+__pycache__/
+*.pyc
+*.apk
+
+# local editor / assistant settings
+.idea/
+.claude/settings.local.json

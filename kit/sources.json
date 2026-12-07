@@ -1,0 +1,84 @@
+{
+ "_comment": [
+  "Sources the installer offers, keyed by Stream4Me channel id. Each row is a path",
+  "through the channel's own menus, starting at its mainlist. A step picks one entry:",
+  "  title: normalised title contains this text (exact: true = whole title)",
+  "  type: entry contentType must match (movie / tvshow)",
+  "  index: n-th entry of the list",
+  "  fallback: 'first' = if nothing matches, take the first browsable entry",
+  "kind: movie / tv / mixed decides the Bingie hub (mixed: home only).",
+  "home: rows shown on Bingie's home screen, in order."
+ ],
+ "default": ["raiplay", "mediasetplay", "la7"],
+ "sources": {
+  "raiplay": {
+   "name": "RaiPlay",
+   "rows": [
+    {"id": "movies", "label": "Movies", "kind": "movie",
+     "path": [{"title": "film", "exact": true}, {"title": "novit", "fallback": "first"}]},
+    {"id": "series_it", "label": "Italian series", "kind": "tv",
+     "path": [{"title": "serie italiane"}, {"title": "da non perdere", "fallback": "first"}]},
+    {"id": "series_intl", "label": "International series", "kind": "tv",
+     "path": [{"title": "serie internazionali"}, {"title": "da non perdere", "fallback": "first"}]},
+    {"id": "shows", "label": "TV programmes", "kind": "tv",
+     "path": [{"title": "programmi tv"}, {"index": 0, "fallback": "first"}]}
+   ],
+   "home": ["movies", "series_it"]
+  },
+  "mediasetplay": {
+   "name": "Mediaset Infinity",
+   "rows": [
+    {"id": "movies_top", "label": "Most watched movies today", "kind": "movie",
+     "path": [{"title": "film più visti del giorno"}]},
+    {"id": "movies_latest", "label": "Latest movies", "kind": "movie",
+     "path": [{"title": "film ultimi arrivi"}]},
+    {"id": "series_trending", "label": "Trending series", "kind": "tv",
+     "path": [{"title": "fiction e serie tv del momento"}]},
+    {"id": "series_top", "label": "Most watched series", "kind": "tv",
+     "path": [{"title": "serie tv piu viste"}]}
+   ],
+   "home": ["movies_top", "series_trending"]
+  },
+  "la7": {
+   "name": "La7",
+   "rows": [
+    {"id": "shows", "label": "TV programmes", "kind": "tv", "path": [{"title": "programmi tv"}]},
+    {"id": "movies", "label": "Movies", "kind": "movie", "path": [{"title": "film", "exact": true}]}
+   ],
+   "home": ["shows"]
+  },
+  "plutotv": {
+   "name": "Pluto TV",
+   "rows": [
+    {"id": "featured", "label": "On demand", "kind": "mixed",
+     "path": [{"title": "categorie"}, {"index": 0}]}
+   ],
+   "home": ["featured"]
+  },
+  "discoveryplus": {
+   "name": "Discovery+",
+   "rows": [
+    {"id": "shows", "label": "Programmes", "kind": "tv", "path": [{"title": "programmi"}]}
+   ],
+   "home": ["shows"]
+  },
+  "streamingcommunity": {
+   "name": "StreamingCommunity",
+   "rows": [
+    {"id": "movies_top10", "label": "Top 10 movies today", "kind": "movie",
+     "path": [{"title": "top 10 film di oggi"}]},
+    {"id": "tv_top10", "label": "Top 10 TV shows today", "kind": "tv",
+     "path": [{"title": "top 10 serie tv di oggi"}]},
+    {"id": "movies_trending", "label": "Trending movies", "kind": "movie",
+     "path": [{"title": "film", "exact": true, "type": "movie"}]},
+    {"id": "tv_trending", "label": "Trending TV shows", "kind": "tv",
+     "path": [{"title": "serie tv", "exact": true, "type": "tvshow"}]},
+    {"id": "movies_latest", "label": "Recently added movies", "kind": "movie",
+     "path": [{"title": "aggiunti di recente", "type": "movie"}]},
+    {"id": "tv_latest", "label": "Recently added TV shows", "kind": "tv",
+     "path": [{"title": "aggiunti di recente", "type": "tvshow"}]}
+   ],
+   "home": ["movies_top10", "tv_top10", "movies_trending", "tv_trending"]
+  }
+ }
+}

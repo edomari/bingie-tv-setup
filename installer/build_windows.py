@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Build BingieTV-Setup-<ver>.exe: the setup wizard as one Windows program.
+
+Run on Windows (GitHub Actions does it, see .github/workflows/release.yml):
+    pip install pyinstaller pillow
+    python installer/build_windows.py
+
+The exe contains Python, the wizard (installer/app/bingie_tv_gui.py), the
+installer engine, the Stream4Me settings templates and the kit zip (built by
+kit/build_kit.py if missing). Output: installer/dist/BingieTV-Setup-<ver>.exe
+"""
+import os, re, shutil, subprocess, sys  # noqa: E401
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+KIT = os.path.join(REPO, 'kit')
+APP = os.path.join(HERE, 'app')
+OUT = os.path.join(HERE, 'dist')
+WORK = os.path.join(HERE, 'build-win')
+
+
+def kit_zip():
+    with open(os.path.join(KIT, 'src', 'service.bingie.s4me', 'addon.xml'), encoding='utf-8') as f:
+        ver = re.search(r'id="service.bingie.s4me"[^>]*version="([^"]+)"', f.read()).group(1)
+    z = os.path.join(KIT, 'dist', 'service.bingie.s4me-%s.zip' % ver)
+    if not os.path.exists(z):
+        subprocess.run([sys.executable, '-I', os.path.join(KIT, 'build_kit.py')], check=True)
+    return ver, z
+
+
+def make_icon(path):
+    """A simple app icon: white "B" on Bingie red, in the sizes Windows uses."""
+    from PIL import Image, ImageDraw, ImageFont
+    img = Image.new('RGBA', (256, 256), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((8, 8, 248, 248), radius=44, fill=(150, 16, 34, 255))
+    font = None
+    for name in ('segoeuib.ttf', 'arialbd.ttf', 'DejaVuSans-Bold.ttf'):
+        try:
+            font = ImageFont.truetype(name, 170)
+            break
+        except OSError:
+            pass
+    font = font or ImageFont.load_default()
+    d.text((128, 132), 'B', fill='white', font=font, anchor='mm')
+    img.save(path, sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+
+
+def version_file(path, ver):
+    nums = (tuple(int(x) for x in re.findall(r'\d+', ver)) + (0, 0, 0, 0))[:4]
+    with open(path, 'w', encoding='utf-8') as f:
+        f.write('''VSVersionInfo(
+  ffi=FixedFileInfo(filevers=%(n)r, prodvers=%(n)r, mask=0x3f, flags=0x0, OS=0x40004,
+                    fileType=0x1, subtype=0x0, date=(0, 0)),
+  kids=[StringFileInfo([StringTable('040904B0', [
+      StringStruct('CompanyName', 'Bingie TV Setup'),
+      StringStruct('FileDescription', 'Bingie TV Setup'),
+      StringStruct('FileVersion', '%(v)s'),
+      StringStruct('InternalName', 'BingieTV-Setup'),
+      StringStruct('OriginalFilename', 'BingieTV-Setup.exe'),
+      StringStruct('ProductName', 'Bingie TV Setup'),
+      StringStruct('ProductVersion', '%(v)s')])]),
+    VarFileInfo([VarStruct('Translation', [1033, 1200])])])
+''' % {'n': nums, 'v': ver})
+
+
+def main():
+    ver, kit = kit_zip()
+    shutil.rmtree(WORK, ignore_errors=True)
+    os.makedirs(WORK)
+    os.makedirs(OUT, exist_ok=True)
+    icon = os.path.join(WORK, 'bingie.ico')
+    make_icon(icon)
+    vfile = os.path.join(WORK, 'version.txt')
+    version_file(vfile, ver)
+    sep = ';' if os.name == 'nt' else ':'
+    name = 'BingieTV-Setup-%s' % ver
+    subprocess.run([
+        sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile', '--windowed',
+        '--name', name, '--icon', icon, '--version-file', vfile,
+        '--distpath', OUT, '--workpath', os.path.join(WORK, 'pyi'), '--specpath', WORK,
+        '--paths', APP,
+        '--add-data', '%s%skit' % (kit, sep),
+        '--add-data', '%s%stemplates' % (os.path.join(APP, 'templates'), sep),
+        os.path.join(APP, 'bingie_tv_gui.py'),
+    ], check=True)
+    exe = os.path.join(OUT, name + ('.exe' if os.name == 'nt' else ''))
+    print('built %s (%.1f MB)' % (exe, os.path.getsize(exe) / 1e6))
+
+
+if __name__ == '__main__':
+    main()

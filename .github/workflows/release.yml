@@ -1,0 +1,73 @@
+# Builds the downloads and attaches them to a GitHub Release:
+#   BingieTV-Setup-<ver>.exe      Windows setup wizard (Python built in)
+#   BingieTV-Installer-<ver>.zip  every system (needs Python 3; wizard or console)
+# Runs when a release is published, or by hand (Actions › Build downloads › Run workflow),
+# in which case the files are kept as workflow artifacts only.
+name: Build downloads
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  kit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the kit and the cross-platform package
+        run: python -I installer/build_installer.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kit
+          path: kit/dist/*.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: installer/dist/*.zip
+
+  windows:
+    needs: kit
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kit
+          path: kit/dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build BingieTV-Setup.exe
+        run: |
+          python -m pip install --upgrade pyinstaller pillow
+          python installer/build_windows.py
+      - name: Check the exe finds its bundled files
+        shell: bash
+        run: |
+          exe=$(ls installer/dist/*.exe)
+          "$exe" --check
+          grep "check: " "$LOCALAPPDATA/BingieTV/data/installer.log"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: installer/dist/*.exe
+
+  publish:
+    if: github.event_name == 'release'
+    needs: [kit, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" out/package/*.zip out/windows/*.exe --clobber --repo "${{ github.repository }}"

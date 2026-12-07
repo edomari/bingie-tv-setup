@@ -1,0 +1,101 @@
+# Bingie + Stream4Me for Android TVs
+
+A guided installer that runs on a PC (Windows, macOS, Linux) and sets up Kodi on an
+Android TV, Google TV or Fire TV. The only thing done on the TV itself is turning on
+debugging. The installer:
+
+1. installs **Kodi 21** if it is missing (official APK, checked with SHA-256);
+2. adds the **Stream4Me** file source (`https://stream4me.github.io/repo/`) and installs
+   Stream4Me, already configured;
+3. installs the **Bingie** skin with all its dependencies and builds it around the
+   Stream4Me channels the user picks, in the order picked:
+   - rows on Home and in the Movies and TV Shows hubs;
+   - "Continue watching";
+   - an entry per channel in the side menu;
+   - a results row per channel in search;
+   - episode lists with thumbnails and titles (TMDb).
+
+| Channel | Rows |
+|---|---|
+| RaiPlay | Movies, Italian series, International series, TV programmes |
+| Mediaset Infinity | Most watched movies today, Latest movies, Trending series, Most watched series |
+| La7 | TV programmes, Movies |
+| Pluto TV | On demand |
+| Discovery+ | Programmes |
+| StreamingCommunity | Top 10 movies / TV shows today, Trending, Recently added |
+
+RaiPlay, Mediaset Infinity and La7 are chosen by default. Running the installer again
+changes the channels.
+
+Before changing Kodi it saves a backup of the settings to the PC, and it can restore it.
+
+## Usage
+
+**Windows:** download `BingieTV-Setup-<version>.exe` from the Releases page and run it.
+It is a classic setup wizard (Back / Next / Cancel) with Python built in. Windows may
+show "Windows protected your PC" because the program is not signed: click *More info ›
+Run anyway*.
+
+**macOS, Linux (or Windows without the exe):** download `BingieTV-Installer-<version>.zip`
+from the Releases page (or the repository itself: *Code › Download ZIP* or `git clone`),
+extract it and start:
+
+| System | File |
+|---|---|
+| Windows | `Install-Windows.bat` (downloads a portable Python if none is installed) |
+| macOS | `Install-Mac.command` |
+| Linux | `./install-mac-linux.sh` |
+
+These open the same wizard when Python has tkinter, otherwise they run the same steps
+in a terminal window.
+
+The wizard explains how to turn on debugging on the TV, finds the TV on the network
+and does the rest (about 10 minutes). The TV and the PC must be on the same network.
+The log is in `data/installer.log` (for the exe: `%LOCALAPPDATA%\BingieTV\data`).
+
+Started from the repository, the installer prepares the Bingie kit itself the first
+time (it downloads about 100 MB, a few extra minutes); the release package already
+contains it.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `Install-Windows.bat`, `Install-Mac.command`, `install-mac-linux.sh`, `README.txt` | launchers and the end-user readme; they work both from the release package and from the repository |
+| `installer/app/bingie_tv_gui.py` | the setup wizard (tkinter) |
+| `installer/app/bingie_tv_installer.py` | the installer engine, also usable as a terminal program (Python 3.8+ standard library only) |
+| `installer/app/templates/` | Stream4Me settings applied to a new installation |
+| `installer/build_installer.py` | builds `installer/dist/BingieTV-Installer-<ver>.zip` |
+| `installer/build_windows.py` | builds `installer/dist/BingieTV-Setup-<ver>.exe` (run on Windows, with PyInstaller) |
+| `.github/workflows/release.yml` | on every published GitHub Release: builds both downloads and attaches them |
+| `kit/src/service.bingie.s4me/` | Kodi add-on that finishes the setup at start-up and keeps it working after Stream4Me updates |
+| `kit/sources.json` | the channels offered and their rows (each row is a path through the channel's own Stream4Me menus) |
+| `kit/s4me/bingie_s4me.py` | Stream4Me module: rows, search rows and "Continue watching" for any channel |
+| `kit/src/service.bingie.s4me/resources/lib/bingie_menus.py` | builds Bingie's Skin Shortcuts menus for the chosen channels (used by the service and the installer) |
+| `kit/build_kit.py` | downloads Bingie and its dependencies (md5-checked) and builds `kit/dist/service.bingie.s4me-<ver>.zip` |
+| `tools/` | development tools: `service.adb.bridge` + `kcmd.sh` run Kodi commands over adb |
+
+## Build
+
+```
+python3 -I installer/build_installer.py
+```
+
+Publishing a Release on GitHub runs `.github/workflows/release.yml`, which builds the kit,
+the zip and the Windows exe, checks the exe (`--check`) and attaches the downloads to the
+release. Locally, the command above builds the kit if it is missing (about 100 MB; the dependencies stay in `kit/cache/`),
+then the package in `installer/dist/`. Kodi, Stream4Me and adb are not included: the
+installer downloads them from their official sources when it runs.
+
+After changing the kit, raise `version` in `kit/src/service.bingie.s4me/addon.xml`:
+the service re-applies the setup only when the version changes.
+
+## Notes
+
+- Unofficial project, not affiliated with Kodi, Bingie, Stream4Me or any of the channels.
+  Stream4Me is not included in this repository: it is downloaded from its GitHub during
+  installation. Users are responsible for the content they access and for respecting
+  the rights of its owners.
+- To add a channel, add it to `kit/sources.json` with the menu path of each row, then
+  raise the kit version.
+- Works with Kodi 21 (Omega); Bingie's components are pinned to their Omega versions.

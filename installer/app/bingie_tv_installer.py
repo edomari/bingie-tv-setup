@@ -1,0 +1,1107 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Guided installer: Kodi + Bingie + Stream4Me on an Android TV / Google TV /
+Fire TV, run from a PC over network ADB. The user picks the Stream4Me
+channels (RaiPlay, Mediaset Infinity, La7, ...) that Bingie shows as rows.
+
+What it does, step by step:
+  1. gets ADB (downloads it from Google if the PC does not have it);
+  2. explains how to turn on debugging on the TV, finds the TV and connects;
+  3. installs Kodi 21 if missing (official APK, checked with SHA-256);
+  4. backs up the existing Kodi settings to the PC;
+  5. adds the Stream4Me file source (stream4me.github.io/repo) and configures
+     Stream4Me; copies Stream4Me, Bingie with all its dependencies and the
+     service.bingie.s4me kit, enables them, sets Bingie as the skin and writes the
+     menus for the chosen channels;
+  6. starts Kodi and checks in its log that the kit has finished.
+It can also restore an earlier backup.
+
+Uses only the Python standard library (3.8+). Start it with
+"Install-Windows.bat", "Install-Mac.command" or "install-mac-linux.sh".
+"""
+import datetime, hashlib, io, json, os, platform, re, shutil, socket, sqlite3  # noqa: E401
+import stat, subprocess, sys, tarfile, tempfile, threading, time, urllib.request, zipfile  # noqa: E401
+
+FROZEN = getattr(sys, 'frozen', False)          # BingieTV-Setup.exe (PyInstaller)
+APP_DIR = getattr(sys, '_MEIPASS', '') if FROZEN else os.path.dirname(os.path.abspath(__file__))
+# Two layouts: the release package (<root>/app/this file, kit zip in app/kit) and
+# the git repository (<repo>/installer/app/this file, kit built from <repo>/kit).
+REPO_KIT = os.path.join(os.path.dirname(os.path.dirname(APP_DIR)), 'kit')
+IN_REPO = os.path.exists(os.path.join(REPO_KIT, 'build_kit.py'))
+IN_REPO = IN_REPO and not FROZEN
+if FROZEN:                                      # the exe unpacks to a temp folder: keep data per user
+    ROOT = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'BingieTV')
+else:
+    ROOT = os.path.dirname(os.path.dirname(APP_DIR)) if IN_REPO else os.path.dirname(APP_DIR)
+KIT_DIR = os.path.join(APP_DIR, 'kit')
+WORK = os.path.join(ROOT, 'data')               # downloads, backups, log
+DL = os.path.join(WORK, 'downloads')
+LOG = os.path.join(WORK, 'installer.log')
+
+KODI_PKG = 'org.xbmc.kodi'
+KODI_HOME = '/sdcard/Android/data/org.xbmc.kodi/files/.kodi'
+KODI_VERSION = '21.3'
+KODI_MIN = (21,)
+APK = {
+    'arm64-v8a': 'https://mirrors.kodi.tv/releases/android/arm64-v8a/kodi-21.3-Omega-arm64-v8a.apk',
+    'armeabi-v7a': 'https://mirrors.kodi.tv/releases/android/arm/kodi-21.3-Omega-armeabi-v7a.apk',
+}
+S4ME = 'plugin.video.s4me'
+S4ME_URL = 'https://github.com/stream4me/addon/archive/stable.zip'
+S4ME_REPO = ('S4me repo', 'https://stream4me.github.io/repo/')   # Kodi File manager source for Stream4Me
+TEMPLATES = os.path.join(APP_DIR, 'templates')
+KIT = 'service.bingie.s4me'
+SKIN = 'skin.bingie'
+PT_URL = 'https://dl.google.com/android/repository/platform-tools-latest-%s.zip'
+UA = {'User-Agent': 'Mozilla/5.0 (bingie-tv-installer)'}
+ID_RE = re.compile(r'^[A-Za-z0-9._-]+$')
+NEED_MB = 700
+# no console window per adb call when running as the windowed BingieTV-Setup.exe
+NOWIN = {'creationflags': 0x08000000} if os.name == 'nt' else {}   # CREATE_NO_WINDOW
+
+# ------------------------------------------------------------------ console UI
+
+if os.name == 'nt':
+    os.system('')                                   # enables ANSI colours on Windows 10+
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+C = {'b': '\033[1m', 'g': '\033[32m', 'y': '\033[33m', 'r': '\033[31m', 'c': '\033[36m', '0': '\033[0m'}
+
+
+class ConsoleUI:
+    """Where the installer's output goes. The GUI replaces UI with its own object."""
+
+    def say(self, msg, col=None):
+        print((C[col] + msg + C['0']) if col else msg, flush=True)
+
+    def step(self, n, total, title):
+        print()
+        self.say('═' * 64, 'c')
+        self.say(' STEP %d of %d · %s' % (n, total, title), 'b')
+        self.say('═' * 64, 'c')
+
+    def progress(self, frac, text):
+        """frac 0..1 of the current task (None = unknown)."""
+        if frac is None:
+            print('\r    %s' % text, end='', flush=True)
+        else:
+            n = int(30 * frac)
+            print('\r    [%s%s] %3d%%  %s' % ('█' * n, '·' * (30 - n), int(100 * frac), text), end='', flush=True)
+
+    def progress_done(self):
+        print()
+
+
+UI = ConsoleUI()
+
+
+def log(msg):
+    os.makedirs(WORK, exist_ok=True)
+    with open(LOG, 'a', encoding='utf-8') as f:
+        f.write('%s %s\n' % (datetime.datetime.now().strftime('%H:%M:%S'), msg))
+
+
+def say(msg='', col=None):
+    UI.say(msg, col)
+    log(msg)
+
+
+def ok(msg):
+    say('  ✔ ' + msg, 'g')
+
+
+def warn(msg):
+    say('  ! ' + msg, 'y')
+
+
+def step(n, total, title):
+    log('== step %d/%d %s' % (n, total, title))
+    UI.step(n, total, title)
+
+
+class Stop(Exception):
+    """Stops the installation with a clear message for the user."""
+
+
+def ask(prompt, default=''):
+    hint = ' [%s]' % default if default else ''
+    try:
+        ans = input('%s» %s%s: %s' % (C['b'], prompt, hint, C['0'])).strip()
+    except EOFError:
+        ans = ''
+    log('? %s -> %r' % (prompt, ans))
+    return ans or default
+
+
+def yes(prompt, default=True):
+    while True:
+        a = ask(prompt + (' (Y/n)' if default else ' (y/N)')).lower()
+        if not a:
+            return default
+        if a in ('y', 'yes'):
+            return True
+        if a in ('n', 'no'):
+            return False
+
+
+def wait_enter(prompt='Press ENTER when done'):
+    ask(prompt)
+
+
+def bullets(lines):
+    for ln in lines:
+        say('   ' + ln)
+
+
+# ------------------------------------------------------------------ download
+
+def download(url, dest, label, sha256=None):
+    """Download with a progress bar; .part + rename; optional SHA-256 check."""
+    if os.path.exists(dest) and (sha256 is None or file_sha256(dest) == sha256):
+        ok('%s already downloaded' % label)
+        return dest
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    part = dest + '.part'
+    say('  Downloading %s …' % label)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r, open(part, 'wb') as f:
+            total = int(r.headers.get('Content-Length') or 0)
+            got, last = 0, 0
+            while True:
+                chunk = r.read(256 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+                got += len(chunk)
+                if time.time() - last > 0.3:
+                    last = time.time()
+                    if total:
+                        UI.progress(got / total, '%s  %.1f/%.1f MB' % (label, got / 1e6, total / 1e6))
+                    else:
+                        UI.progress(None, '%s  %.1f MB' % (label, got / 1e6))
+        UI.progress_done()
+        if total and got != total:
+            raise IOError('incomplete download (%d of %d bytes)' % (got, total))
+    except Exception as e:
+        log('urllib failed: %r' % e)
+        curl = shutil.which('curl')
+        if not curl:
+            raise Stop('Download failed (%s).\n%s\nCheck the Internet connection and try again.' % (e, url))
+        say('  Retrying with curl …')
+        if subprocess.call([curl, '-fL', '--retry', '3', '-o', part, url], **NOWIN) != 0:
+            raise Stop('Download failed: %s' % url)
+    if sha256 and file_sha256(part) != sha256:
+        os.remove(part)
+        raise Stop('The downloaded file is damaged (wrong checksum): %s\nPlease try again.' % label)
+    os.replace(part, dest)
+    ok('%s downloaded' % label)
+    return dest
+
+
+def fetch_text(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+        return r.read().decode('utf-8', 'replace')
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def safe_extract(zpath, dest, rename_top=None):
+    """Extract a zip refusing absolute paths and '..'; optionally rename its single top folder."""
+    with zipfile.ZipFile(zpath) as z:
+        names = z.namelist()
+        for n in names:
+            if n.startswith('/') or '\\' in n or '..' in n.split('/') or ':' in n.split('/')[0]:
+                raise Stop('Invalid archive (%s): %s' % (os.path.basename(zpath), n))
+        tops = {n.split('/')[0] for n in names}
+        if rename_top:
+            if len(tops) != 1:
+                raise Stop('Unexpected archive: %s' % os.path.basename(zpath))
+            tmp = tempfile.mkdtemp(dir=dest)
+            z.extractall(tmp)
+            target = os.path.join(dest, rename_top)
+            shutil.rmtree(target, ignore_errors=True)
+            os.replace(os.path.join(tmp, tops.pop()), target)
+            shutil.rmtree(tmp, ignore_errors=True)
+        else:
+            z.extractall(dest)
+    return tops
+
+
+def vtuple(v):
+    out = []
+    for p in str(v).replace('+', '.').replace('-', '.').split('.'):
+        num = ''.join(ch for ch in p if ch.isdigit())
+        out.append(int(num) if num else 0)
+    return tuple(out)
+
+
+# ------------------------------------------------------------------ ADB
+
+class Adb:
+    def __init__(self, exe):
+        self.exe = exe
+        self.serial = None
+
+    def run(self, *args, timeout=60, serial=True, check=False, binary=False):
+        cmd = [self.exe] + (['-s', self.serial] if serial and self.serial else []) + list(args)
+        log('$ ' + ' '.join(cmd))
+        try:
+            p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, **NOWIN)
+        except subprocess.TimeoutExpired:
+            log('  timeout')
+            if check:
+                raise Stop('The TV is not responding (command timed out). Check that it is on and connected to the network.')
+            return 124, b'' if binary else ''
+        out = p.stdout if binary else p.stdout.decode('utf-8', 'replace').replace('\r\n', '\n')
+        if not binary:
+            log('  -> %d %s' % (p.returncode, out.strip()[:800]))
+        if check and p.returncode != 0:
+            raise Stop('ADB command failed: %s\n%s' % (' '.join(args[:3]), out.strip()[:500] if not binary else ''))
+        return p.returncode, out
+
+    def sh(self, cmd, timeout=60, check=False):
+        rc, out = self.run('shell', cmd, timeout=timeout, check=check)
+        return out.strip()
+
+    def exists(self, path):
+        return self.sh('test -e "%s" && echo YES || echo NO' % path) == 'YES'
+
+    def push(self, local, remote, timeout=900):
+        rc, out = self.run('push', local, remote, timeout=timeout)
+        if rc != 0:
+            raise Stop('Copying to the TV failed (%s):\n%s' % (os.path.basename(local), out.strip()[-500:]))
+
+    def pull(self, remote, local, timeout=600):
+        rc, out = self.run('pull', remote, local, timeout=timeout)
+        return rc == 0 and os.path.exists(local)
+
+    def state(self):
+        rc, out = self.run('get-state', timeout=10)
+        out = out.strip()
+        if rc == 0 and out == 'device':
+            return 'device'
+        if 'unauthorized' in out:
+            return 'unauthorized'
+        if 'offline' in out:
+            return 'offline'
+        return 'missing'
+
+
+def find_adb():
+    exe = 'adb.exe' if os.name == 'nt' else 'adb'
+    own = os.path.join(WORK, 'platform-tools', exe)
+    if os.path.exists(own):
+        return own
+    sysadb = shutil.which('adb')
+    if sysadb:
+        return sysadb
+    osname = {'Windows': 'windows', 'Darwin': 'darwin'}.get(platform.system(), 'linux')
+    say('  ADB (Google\'s tool for talking to Android devices) is not on this PC: downloading it.')
+    say('  Official source: dl.google.com (Android SDK Platform-Tools, Google license).')
+    z = download(PT_URL % osname, os.path.join(DL, 'platform-tools-%s.zip' % osname), 'Platform-Tools')
+    shutil.rmtree(os.path.join(WORK, 'platform-tools'), ignore_errors=True)
+    safe_extract(z, WORK)
+    if not os.path.exists(own):
+        raise Stop('Platform-Tools downloaded, but adb was not found in them.')
+    if os.name != 'nt':
+        os.chmod(own, os.stat(own).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return own
+
+
+# ------------------------------------------------------------------ steps
+
+TOTAL = 8
+
+
+def step_adb(n=1, total=TOTAL):
+    step(n, total, 'Preparing the PC')
+    adb = Adb(find_adb())
+    rc, out = adb.run('version', serial=False)
+    if rc != 0:
+        raise Stop('adb does not start:\n%s' % out)
+    adb.run('start-server', serial=False, timeout=30)
+    ok('ADB ready (%s)' % out.splitlines()[0])
+    ok('Kit: %s' % os.path.basename(kit_zip()))
+    return adb
+
+
+def kit_presets():
+    """The sources the kit offers (sources.json inside the kit zip)."""
+    with zipfile.ZipFile(kit_zip()) as z:
+        return json.loads(z.read('%s/resources/payload/sources.json' % KIT).decode('utf-8'))
+
+
+def source_names(payload, chosen):
+    with open(os.path.join(payload, 'sources.json')) as f:
+        srcs = json.load(f)['sources']
+    return [srcs[s]['name'] for s in chosen if s in srcs]
+
+
+def build_menus(stage, payload, chosen):
+    """Bingie's menu files, made by the kit's own generator (same as the service on the TV)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        'bingie_menus', os.path.join(stage, KIT, 'resources', 'lib', 'bingie_menus.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    with open(os.path.join(payload, 'sources.json')) as f:
+        presets = json.load(f)
+    return mod.menus(presets, chosen)
+
+
+def step_sources():
+    step(2, TOTAL, 'Choosing the channels')
+    presets = kit_presets()
+    srcs = presets['sources']
+    ids = list(srcs)
+    default = [s for s in presets['default'] if s in srcs]
+    say('Bingie will show rows, search results and a menu entry for each channel you pick.')
+    say('The first channel you pick gets the first rows on the Home screen.')
+    print()
+    for i, s in enumerate(ids, 1):
+        rows = ', '.join(r['label'] for r in srcs[s]['rows'])
+        say('  %d) %-20s %s' % (i, srcs[s]['name'], rows))
+    print()
+    hint = ','.join(str(ids.index(s) + 1) for s in default)
+    while True:
+        ans = ask('Numbers in the order you want, separated by commas', hint)
+        picks = [p.strip() for p in ans.replace(' ', ',').split(',') if p.strip()]
+        if picks and all(p.isdigit() and 1 <= int(p) <= len(ids) for p in picks):
+            chosen = []
+            for p in picks:
+                if ids[int(p) - 1] not in chosen:
+                    chosen.append(ids[int(p) - 1])
+            break
+        warn('Please type numbers from the list, e.g. %s' % hint)
+    names = [srcs[s]['name'] for s in chosen]
+    ok('Channels: %s' % ', '.join(names))
+    return chosen, names
+
+
+TV_GUIDES = {
+    '1': ('Android TV / Google TV (Sony, Philips, TCL, Hisense, Xiaomi, Chromecast…)', [
+        '1. Settings › Device Preferences › About',
+        '   (on Google TV: Settings › System › About)',
+        '2. Scroll to "Build" and press OK on the remote 7 times in a row,',
+        '   until "You are now a developer" appears.',
+        '3. Go back: there is a new "Developer options" entry',
+        '   (in Device Preferences, or in System on Google TV).',
+        '4. Open it and turn on "USB debugging" (sometimes called "ADB debugging").',
+        '   If there is also "Network debugging" / "ADB over network", turn that on too.',
+        '5. Write down the TV\'s IP address: Settings › Network & Internet ›',
+        '   your network (e.g. 192.168.1.50). You will need it if I cannot find the TV.',
+    ]),
+    '2': ('Amazon Fire TV / Fire TV Stick', [
+        '1. Settings › My Fire TV › About',
+        '2. Press OK 7 times on the device name (the first line),',
+        '   until "You are now a developer" appears.',
+        '3. Go back to My Fire TV › Developer options',
+        '4. Turn on "ADB debugging" and "Apps from Unknown Sources".',
+        '5. IP address: My Fire TV › About › Network (e.g. 192.168.1.50).',
+    ]),
+}
+
+
+def step_tv_prepare():
+    step(3, TOTAL, 'Preparing the TV')
+    say('The TV and this PC must be on the SAME network (same Wi-Fi / router).')
+    say('Then "debugging" has to be turned on on the TV, so the PC can install Kodi.')
+    print()
+    say('Which TV do you have?')
+    for k, (name, _) in TV_GUIDES.items():
+        say('  %s) %s' % (k, name))
+    say('  3) Debugging is already on, continue')
+    while True:
+        c = ask('Choose 1, 2 or 3', '1')
+        if c in ('1', '2', '3'):
+            break
+    if c != '3':
+        print()
+        say(TV_GUIDES[c][0], 'b')
+        bullets(TV_GUIDES[c][1])
+        print()
+        wait_enter('Press ENTER when debugging is on')
+
+
+def local_ipv4():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('10.255.255.255', 1))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return None
+
+
+def scan_lan(port=5555):
+    me = local_ipv4()
+    if not me or me.startswith('127.'):
+        return []
+    base = '.'.join(me.split('.')[:3])
+    found, lock = [], threading.Lock()
+
+    def probe(ip):
+        try:
+            with socket.create_connection((ip, port), timeout=0.8):
+                with lock:
+                    found.append(ip)
+        except Exception:
+            pass
+    threads = [threading.Thread(target=probe, args=('%s.%d' % (base, i),), daemon=True)
+               for i in range(1, 255) if '%s.%d' % (base, i) != me]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(2)
+    return sorted(found, key=lambda x: int(x.rsplit('.', 1)[1]))
+
+
+def wait_authorized(adb, seconds=120):
+    shown = False
+    t0 = time.time()
+    while time.time() - t0 < seconds:
+        st = adb.state()
+        if st == 'device':
+            return True
+        if st == 'unauthorized' and not shown:
+            shown = True
+            print()
+            say('  ➜ LOOK AT THE TV: it is asking "Allow USB debugging?".', 'y')
+            say('    Tick "Always allow from this computer" and press OK.', 'y')
+        if st == 'offline' and time.time() - t0 > 10:
+            adb.run('reconnect', 'offline', serial=False, timeout=15)
+        time.sleep(2)
+    return False
+
+
+def adb_connect(adb, target):
+    rc, out = adb.run('connect', target, serial=False, timeout=20)
+    if 'connected to' not in out:            # also "already connected to"
+        return False
+    adb.serial = target
+    return wait_authorized(adb)
+
+
+def pair_flow(adb):
+    say('Wireless debugging (Android 11+ / recent Google TVs):', 'b')
+    bullets(['1. On the TV: Developer options › Wireless debugging › turn it on.',
+             '2. Choose "Pair device with pairing code".',
+             '   A 6-digit code and an address like 192.168.1.50:37123 appear.'])
+    addr = ask('Pairing address:port shown on the TV')
+    code = ask('6-digit code')
+    rc, out = adb.run('pair', addr, code, serial=False, timeout=30)
+    if 'Successfully paired' not in out:
+        warn('Pairing failed: %s' % out.strip()[:200])
+        return False
+    ok('Paired')
+    say('Now read "IP address & Port" on the "Wireless debugging" screen (e.g. 192.168.1.50:41235).')
+    target = ask('IP address and port')
+    return adb_connect(adb, target)
+
+
+def step_connect(adb, n=4, total=TOTAL):
+    step(n, total, 'Connecting the PC to the TV')
+    # devices already attached (USB, or a previous connect)
+    rc, out = adb.run('devices', '-l', serial=False)
+    ready = [ln.split()[0] for ln in out.splitlines()[1:] if ln.strip() and ln.split()[1:2] == ['device']]
+    for dev in ready:
+        adb.serial = dev
+        model = adb.sh('getprop ro.product.model')
+        if yes('Found "%s" (%s). Is this the right TV?' % (model, dev)):
+            return
+    adb.serial = None
+
+    while True:
+        say('  Looking for the TV on the local network (a few seconds)…')
+        found = scan_lan()
+        options = []
+        for ip in found:
+            options.append(ip + ':5555')
+        if options:
+            say('  Devices with debugging on:')
+            for i, o in enumerate(options, 1):
+                say('    %d) %s' % (i, o))
+        else:
+            warn('Could not find the TV automatically.')
+        say('    M) I will type the TV\'s IP address')
+        say('    W) The TV only has "Wireless debugging" with a pairing code')
+        say('    R) Search again')
+        c = ask('Choice', '1' if len(options) == 1 else '').strip().lower()
+        if c == 'r' or not c:
+            continue
+        if c == 'w':
+            if pair_flow(adb):
+                break
+            continue
+        if c == 'm':
+            ip = ask('TV IP address (e.g. 192.168.1.50)')
+            target = ip if ':' in ip else ip + ':5555'
+        elif c.isdigit() and 1 <= int(c) <= len(options):
+            target = options[int(c) - 1]
+        else:
+            continue
+        say('  Connecting to %s …' % target)
+        if adb_connect(adb, target):
+            break
+        warn('Connection failed. Check that debugging is on and the IP address is right;')
+        warn('if you denied the prompt on the TV, turn "USB debugging" off and on again, then retry.')
+    ok('Connected to %s' % adb.serial)
+
+
+def step_device(adb):
+    info = {
+        'brand': adb.sh('getprop ro.product.manufacturer'),
+        'model': adb.sh('getprop ro.product.model'),
+        'android': adb.sh('getprop ro.build.version.release'),
+        'abis': (adb.sh('getprop ro.product.cpu.abilist') or adb.sh('getprop ro.product.cpu.abi')).split(','),
+    }
+    say('  TV: %s %s, Android %s, CPU %s' % (info['brand'], info['model'], info['android'], ','.join(info['abis'])))
+    # Kodi's arm64 build only on a 64-bit userspace (abilist starts with arm64)
+    if info['abis'] and info['abis'][0] == 'arm64-v8a':
+        info['abi'] = 'arm64-v8a'
+    elif 'armeabi-v7a' in info['abis']:
+        info['abi'] = 'armeabi-v7a'
+    else:
+        info['abi'] = None
+    df = adb.sh('df -k /sdcard | tail -1').split()
+    try:
+        info['free_mb'] = int(df[3]) // 1024
+        say('  Free space: %d MB' % info['free_mb'])
+    except (IndexError, ValueError):
+        info['free_mb'] = None
+    if info['free_mb'] is not None and info['free_mb'] < NEED_MB:
+        raise Stop('The TV has only %d MB free: at least %d MB are needed.\n'
+                   'Free up space (uninstall unused apps) and run the installer again.' % (info['free_mb'], NEED_MB))
+    return info
+
+
+def kodi_version(adb):
+    out = adb.sh('dumpsys package %s | grep versionName' % KODI_PKG)
+    m = re.search(r'versionName=(\S+)', out)
+    return m.group(1) if m else None
+
+
+def step_kodi(adb, dev):
+    step(5, TOTAL, 'Kodi')
+    have = kodi_version(adb)
+    if have and vtuple(have) >= KODI_MIN:
+        ok('Kodi %s is already installed' % have)
+        return False
+    if have:
+        say('  The TV has Kodi %s: this setup needs Kodi 21 or newer.' % have)
+        if not yes('Update Kodi to %s? (settings and add-ons are kept)' % KODI_VERSION):
+            raise Stop('Kodi 21 or newer is needed. Installation cancelled.')
+    return install_kodi(adb, dev)
+
+
+def install_kodi(adb, dev):
+    """Download the official APK for the TV's processor and install it (keeps Kodi's data)."""
+    if not dev['abi']:
+        raise Stop('This TV has a processor that Kodi for Android does not support (%s).' % ','.join(dev['abis']))
+    url = APK[dev['abi']]
+    sha = fetch_text(url + '.sha256').split()[0].strip().lower()
+    apk = download(url, os.path.join(DL, os.path.basename(url)), 'Kodi %s (%s)' % (KODI_VERSION, dev['abi']), sha256=sha)
+    say('  Installing Kodi on the TV (1-3 minutes)…')
+    say('  If the TV shows a security warning (Play Protect), choose "Install anyway".', 'y')
+    rc, out = adb.run('install', '-r', apk, timeout=900)
+    if 'Success' not in out:
+        hint = ''
+        if 'UPDATE_INCOMPATIBLE' in out:
+            hint = ('\nThe Kodi already installed has a different signature (e.g. from another store). '
+                    'Uninstall it from the TV (its settings will be lost) and run the installer again.')
+        raise Stop('Kodi installation failed:\n%s%s' % (out.strip()[-400:], hint))
+    ok('Kodi %s installed' % (kodi_version(adb) or KODI_VERSION))
+    return True
+
+
+def addons_db(adb):
+    out = adb.sh('ls %s/userdata/Database/ 2>/dev/null' % KODI_HOME)
+    dbs = [n for n in out.split() if re.match(r'^Addons\d+\.db$', n)]
+    return max(dbs, key=lambda n: int(re.findall(r'\d+', n)[0])) if dbs else None
+
+
+def stop_kodi(adb):
+    adb.sh('am force-stop %s' % KODI_PKG)
+    time.sleep(2)
+
+
+def start_kodi(adb):
+    out = adb.sh('am start -n %s/.Splash' % KODI_PKG)
+    if 'Error' in out:
+        adb.sh('monkey -p %s -c android.intent.category.LEANBACK_LAUNCHER 1' % KODI_PKG)
+
+
+def kodi_log(adb):
+    return adb.sh('cat %s/temp/kodi.log 2>/dev/null' % KODI_HOME, timeout=30)
+
+
+def step_first_run(adb):
+    """Kodi creates its folders and add-on database on its first start."""
+    if addons_db(adb):
+        return
+    say('  Starting Kodi once, so it creates its folders…')
+    for perm in ('READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE'):
+        adb.sh('pm grant %s android.permission.%s 2>/dev/null' % (KODI_PKG, perm))
+    start_kodi(adb)
+    say('  If Kodi asks for a permission on the TV, press "Allow".', 'y')
+    t0 = time.time()
+    while time.time() - t0 < 300 and not addons_db(adb):
+        time.sleep(4)
+    if not addons_db(adb):
+        raise Stop('Kodi did not finish its first start. Open it on the TV, wait for its home screen,\n'
+                   'then run this installer again.')
+    time.sleep(20)                                   # let Kodi finish its start-up and database writes
+    stop_kodi(adb)
+    ok('Kodi first start completed')
+
+
+def step_backup(adb, dev, fresh):
+    step(6, TOTAL, 'Backing up Kodi settings')
+    if fresh:
+        ok('Kodi was just installed: nothing to back up')
+        return None
+    if not yes('Save a copy of the current Kodi settings to this PC? (recommended)'):
+        return None
+    return make_backup(adb, dev)
+
+
+def make_backup(adb, dev):
+    """Copy Kodi's userdata (without thumbnails) from the TV into data/backup/<model>-<date>."""
+    stop_kodi(adb)
+    name = '%s-%s' % (re.sub(r'[^A-Za-z0-9]+', '_', dev['model']) or 'TV', datetime.datetime.now().strftime('%Y%m%d-%H%M'))
+    dest = os.path.join(WORK, 'backup', name)
+    os.makedirs(dest, exist_ok=True)
+    tarpath = os.path.join(dest, 'userdata.tar')
+    say('  Copying the settings (without thumbnails)…')
+    rc, data = adb.run('exec-out', 'cd %s && tar -cf - --exclude=Thumbnails userdata' % KODI_HOME,
+                       timeout=900, binary=True)
+    good = False
+    if rc == 0 and len(data) > 10240:
+        with open(tarpath, 'wb') as f:
+            f.write(data)
+        try:
+            with tarfile.open(tarpath) as t:
+                good = any(m.name.endswith('guisettings.xml') or '/Database/' in m.name for m in t.getmembers())
+        except tarfile.TarError:
+            good = False
+    if not good:
+        say('  Fast method not available, copying file by file (slower)…')
+        if os.path.exists(tarpath):
+            os.remove(tarpath)
+        if not adb.pull(KODI_HOME + '/userdata', dest, timeout=1800):
+            raise Stop('Backup failed. Nothing has been changed on the TV.')
+    with open(os.path.join(dest, 'info.json'), 'w') as f:
+        json.dump({'device': dev, 'date': datetime.datetime.now().isoformat(), 'kodi': kodi_version(adb)}, f, indent=1)
+    ok('Backup saved in: %s' % dest)
+    return dest
+
+
+def device_addon_versions(adb):
+    out = adb.sh('cd %s/addons 2>/dev/null && for f in */addon.xml; do echo "@@$f"; head -c 1500 "$f"; echo; done'
+                 % KODI_HOME, timeout=60)
+    vers = {}
+    for chunk in out.split('@@')[1:]:
+        aid = chunk.split('/', 1)[0]
+        m = re.search(r'<addon\b[^>]*?\bversion="([^"]+)"', chunk, re.S)
+        if m:
+            vers[aid] = m.group(1)
+    return vers
+
+
+def find_kit_zip(folder):
+    zips = sorted([f for f in os.listdir(folder) if f.startswith(KIT + '-') and f.endswith('.zip')],
+                  key=lambda f: vtuple(f[len(KIT) + 1:-4])) if os.path.isdir(folder) else []
+    return os.path.join(folder, zips[-1]) if zips else None
+
+
+def kit_zip():
+    z = find_kit_zip(KIT_DIR)
+    if z:
+        return z
+    if not IN_REPO:
+        raise Stop('The kit is missing (%s/%s-*.zip). The installer package is incomplete.' % (KIT_DIR, KIT))
+    # run from the git repository: build the kit for the current source version
+    with open(os.path.join(REPO_KIT, 'src', KIT, 'addon.xml'), encoding='utf-8') as f:
+        want = re.search(r'id="%s"[^>]*version="([^"]+)"' % re.escape(KIT), f.read()).group(1)
+    z = os.path.join(REPO_KIT, 'dist', '%s-%s.zip' % (KIT, want))
+    if not os.path.exists(z):
+        say('  Preparing the Bingie kit (first time only: downloads about 100 MB, a few minutes)…')
+        p = subprocess.run([sys.executable, '-I', os.path.join(REPO_KIT, 'build_kit.py')],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **NOWIN)
+        log(p.stdout.decode('utf-8', 'replace'))
+        if p.returncode != 0 or not os.path.exists(z):
+            raise Stop('Preparing the kit failed (details in the log). Check the connection and try again.')
+        ok('Bingie kit %s ready' % want)
+    return z
+
+
+def prepare_stage(have):
+    """Unpack the kit, its bundled add-ons and (if needed) Stream4Me into a staging folder."""
+    stage = os.path.join(WORK, 'stage')
+    shutil.rmtree(stage, ignore_errors=True)
+    os.makedirs(stage)
+    safe_extract(kit_zip(), stage)
+    payload = os.path.join(stage, KIT, 'resources', 'payload')
+    with open(os.path.join(payload, 'manifest.json')) as f:
+        manifest = json.load(f)
+    todo = []                                        # (id, version) to push, dependency order
+    for a in manifest['addons']:
+        if not ID_RE.match(a['id']):
+            raise Stop('Invalid kit: %s' % a['id'])
+        if a['id'] in have and vtuple(have[a['id']]) >= vtuple(a['version']):
+            continue
+        safe_extract(os.path.join(payload, 'addons', a['zip']), stage)
+        todo.append((a['id'], a['version']))
+    if S4ME not in have:
+        cached = os.path.join(DL, 's4me-stable.zip')
+        if os.path.exists(cached) and time.time() - os.path.getmtime(cached) > 12 * 3600:
+            os.remove(cached)                       # always install a recent Stream4Me
+        z = download(S4ME_URL, cached, 'Stream4Me')
+        safe_extract(z, stage, rename_top=S4ME)
+        shutil.copy(os.path.join(payload, 'bingie_s4me.py'), os.path.join(stage, S4ME, 'channels', 'bingie_s4me.py'))
+        shutil.copy(os.path.join(payload, 'sources.json'), os.path.join(stage, S4ME, 'channels', 'bingie_sources.json'))
+        todo.append((S4ME, 'stable'))
+    else:
+        ok('Stream4Me %s is already installed' % have[S4ME])
+    todo.append((KIT, manifest['version']))
+    return stage, payload, manifest, todo
+
+
+def set_setting(text, sid, value):
+    """Set one <setting id=...> in a Kodi guisettings.xml text (created if empty)."""
+    line = '<setting id="%s">%s</setting>' % (sid, value)
+    if not (text and '<settings' in text):
+        text = '<settings version="2">\n</settings>\n'
+    pat = r'<setting id="%s"[^>]*?(/>|>[^<]*</setting>)' % re.escape(sid)
+    if re.search(pat, text):
+        return re.sub(pat, lambda m: line, text, count=1)
+    return re.sub(r'(<settings[^>]*>)', lambda m: m.group(1) + '\n    ' + line, text, count=1)
+
+
+def add_file_source(text, name, url):
+    """Add a File manager source to a Kodi sources.xml text (created if empty)."""
+    if text and url in text:
+        return text
+    if not (text and '<sources' in text):
+        text = ('<sources>\n    <programs>\n        <default pathversion="1"></default>\n    </programs>\n'
+                '    <video>\n        <default pathversion="1"></default>\n    </video>\n'
+                '    <music>\n        <default pathversion="1"></default>\n    </music>\n'
+                '    <pictures>\n        <default pathversion="1"></default>\n    </pictures>\n'
+                '    <files>\n        <default pathversion="1"></default>\n    </files>\n'
+                '    <games>\n        <default pathversion="1"></default>\n    </games>\n</sources>\n')
+    src = ('\n        <source>\n            <name>%s</name>\n            <path pathversion="1">%s</path>\n'
+           '            <allowsharing>true</allowsharing>\n        </source>' % (name, url))
+    if re.search(r'<files\s*/>', text):
+        return re.sub(r'<files\s*/>', lambda m: '<files>%s\n    </files>' % src, text, count=1)
+    if '<files>' in text:
+        return text.replace('<files>', '<files>' + src, 1)
+    return text.replace('</sources>', '    <files>%s\n    </files>\n</sources>' % src, 1)
+
+
+def edit_remote(adb, remote, fn):
+    """Pull a text file from the TV (if any), transform it with fn(text), push it back."""
+    tmp = tempfile.mkdtemp(dir=WORK)
+    local = os.path.join(tmp, os.path.basename(remote))
+    text = ''
+    if adb.exists(remote) and adb.pull(remote, local):
+        with open(local, encoding='utf-8', errors='replace') as f:
+            text = f.read()
+    new = fn(text)
+    if new != text:
+        with open(local, 'w', encoding='utf-8') as f:
+            f.write(new)
+        adb.push(local, remote)
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def push_if_missing(adb, local, remote):
+    if adb.exists(remote):
+        return False
+    adb.sh('mkdir -p "%s"' % remote.rsplit('/', 1)[0])
+    adb.push(local, remote)
+    return True
+
+
+def enable_in_db(adb, ids):
+    """Kodi registers add-ons copied by hand as disabled: pre-register them enabled
+    while Kodi is stopped (Kodi keeps rows whose add-on folder exists)."""
+    db = addons_db(adb)
+    if not db:
+        raise Stop('Kodi\'s add-on database was not found.')
+    rdir = '%s/userdata/Database' % KODI_HOME
+    tmp = tempfile.mkdtemp(dir=WORK)
+    local = os.path.join(tmp, db)
+    if not adb.pull('%s/%s' % (rdir, db), local):
+        raise Stop('Cannot read Kodi\'s add-on database.')
+    for ext in ('-journal', '-wal'):               # a leftover journal is replayed by sqlite on open
+        if adb.exists('%s/%s%s' % (rdir, db, ext)):
+            adb.pull('%s/%s%s' % (rdir, db, ext), local + ext)
+    con = sqlite3.connect(local)
+    now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    cols = {r[1] for r in con.execute('PRAGMA table_info(installed)')}
+    for aid in ids:
+        if con.execute('SELECT 1 FROM installed WHERE addonID=?', (aid,)).fetchone():
+            sql = 'UPDATE installed SET enabled=1%s WHERE addonID=?' % (', disabledReason=0' if 'disabledReason' in cols else '')
+            con.execute(sql, (aid,))
+        else:
+            con.execute('INSERT INTO installed(addonID, enabled, installDate) VALUES(?,1,?)', (aid, now))
+    con.commit()
+    if con.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+        raise Stop('Kodi\'s add-on database looks damaged: not changing it.')
+    con.close()
+    adb.sh('rm -f %s/%s-journal %s/%s-wal %s/%s-shm' % (rdir, db, rdir, db, rdir, db))
+    adb.push(local, '%s/%s' % (rdir, db))
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def step_install(adb, chosen):
+    step(7, TOTAL, 'Installing Bingie + Stream4Me')
+    stop_kodi(adb)
+    have = device_addon_versions(adb)
+    had_bingie = SKIN in have
+    say('  Preparing the files…')
+    stage, payload, manifest, todo = prepare_stage(have)
+    ids = [a['id'] for a in manifest['addons']] + [S4ME, KIT]
+
+    say('  Copying %d add-ons to the TV:' % len(todo))
+    for i, (aid, ver) in enumerate(todo, 1):
+        UI.progress((i - 1) / len(todo), '[%d/%d] %s' % (i, len(todo), aid))
+        adb.sh('rm -rf "%s/addons/%s"' % (KODI_HOME, aid))
+        adb.push(os.path.join(stage, aid), '%s/addons/' % KODI_HOME)
+        if not adb.exists('%s/addons/%s/addon.xml' % (KODI_HOME, aid)):
+            UI.progress_done()
+            raise Stop('Copying %s failed.' % aid)
+        log('pushed %s %s' % (aid, ver))
+    UI.progress(1, '%d add-ons copied' % len(todo))
+    UI.progress_done()
+    ok('Add-ons copied')
+
+    # our Stream4Me module, also into an S4Me that was already there
+    chdir = '%s/addons/%s/channels' % (KODI_HOME, S4ME)
+    adb.push(os.path.join(payload, 'bingie_s4me.py'), chdir + '/bingie_s4me.py')
+    adb.push(os.path.join(payload, 'sources.json'), chdir + '/bingie_sources.json')
+    adb.sh('rm -f "%s/bingie_sc.py"' % chdir)              # the earlier StreamingCommunity-only module
+
+    # chosen sources, for the kit's service (it rebuilds the menus when they change)
+    tmp = tempfile.mkdtemp(dir=WORK)
+    cfg = os.path.join(tmp, 'sources.json')
+    with open(cfg, 'w') as f:
+        json.dump({'sources': chosen}, f)
+    kitdata = '%s/userdata/addon_data/%s' % (KODI_HOME, KIT)
+    adb.sh('mkdir -p "%s"' % kitdata)
+    adb.push(cfg, kitdata + '/sources.json')
+
+    # Skin Shortcuts menus, written now so Bingie's first start already uses them
+    ssc = '%s/userdata/addon_data/script.skinshortcuts' % KODI_HOME
+    adb.sh('mkdir -p "%s"' % ssc)
+    for fn, text in sorted(build_menus(stage, payload, chosen).items()):
+        path = os.path.join(tmp, fn)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+        adb.push(path, ssc + '/')
+    adb.sh('rm -f "%s/%s.hash"' % (ssc, SKIN))
+    shutil.rmtree(tmp, ignore_errors=True)
+    ok('Menus written for: %s' % ', '.join(source_names(payload, chosen)))
+
+    # Kodi settings: unknown sources on; skin only on a first
+    # install, so a user who later picks another skin keeps it
+    def gui(text):
+        text = set_setting(text, 'addons.unknownsources', 'true')
+        return set_setting(text, 'lookandfeel.skin', SKIN) if not had_bingie else text
+    edit_remote(adb, '%s/userdata/guisettings.xml' % KODI_HOME, gui)
+    ok('Unknown sources allowed' + ('' if had_bingie else ', Bingie set as the skin'))
+
+    # Stream4Me repository as a File manager source (to reinstall / update S4Me from Kodi)
+    edit_remote(adb, '%s/userdata/sources.xml' % KODI_HOME, lambda t: add_file_source(t, *S4ME_REPO))
+    ok('Source "%s" added (%s)' % S4ME_REPO)
+
+    # default Stream4Me settings; never over a configuration the user already has
+    s4d = '%s/userdata/addon_data/%s' % (KODI_HOME, S4ME)
+    if push_if_missing(adb, os.path.join(TEMPLATES, 's4me_settings.xml'), s4d + '/settings.xml'):
+        ok('Stream4Me configured')
+    else:
+        ok('Stream4Me: existing settings kept')
+    if 'streamingcommunity' in chosen:
+        push_if_missing(adb, os.path.join(TEMPLATES, 'streamingcommunity_data.json'),
+                        s4d + '/settings_channels/streamingcommunity_data.json')
+
+    enable_in_db(adb, ids)
+    ok('Add-ons enabled in Kodi')
+    shutil.rmtree(stage, ignore_errors=True)
+    return manifest['version']
+
+
+def step_start(adb, kit_version):
+    step(8, TOTAL, 'Starting Kodi and checking')
+    adb.sh('rm -f %s/temp/kodi.log' % KODI_HOME)
+    start_kodi(adb)
+    say('  Kodi is starting on the TV. Bingie\'s first start can take 1-2 minutes…')
+    t0, seen, done = time.time(), set(), False
+    while time.time() - t0 < 360:
+        time.sleep(5)
+        lines = [ln for ln in kodi_log(adb).splitlines() if '[%s]' % KIT in ln]
+        for ln in lines:
+            msg = ln.split('[%s]' % KIT, 1)[1].strip()
+            if msg not in seen:
+                seen.add(msg)
+                say('    · ' + msg)
+        joined = '\n'.join(lines)
+        if 'Traceback' in joined:
+            warn('The kit reported an error (details in %s).' % LOG)
+            log(kodi_log(adb))
+            break
+        if re.search(r'setup %s done' % re.escape(kit_version), joined) or \
+           ('done, exiting' in joined and 'setup' not in joined):
+            done = True
+            break
+    if not done:
+        log(kodi_log(adb))
+    return done
+
+
+def finale(done, backup, names):
+    print()
+    say('═' * 64, 'c')
+    if done:
+        say(' DONE! Bingie + Stream4Me is installed.', 'g')
+    else:
+        say(' Everything was copied, but Kodi\'s log did not show the final confirmation.', 'y')
+        say(' Usually closing and reopening Kodi on the TV is enough.', 'y')
+    say('═' * 64, 'c')
+    bullets([
+        'On the TV, the first time Bingie opens it shows a setup wizard:',
+        '  choose "Set recommended options", then "Get started with Bingie".',
+        'Home has rows from: %s.' % ', '.join(names),
+        '  "Continue watching" appears after the first movie or episode.',
+        'The side menu has an entry for each of them, and search shows their results.',
+        'To change the channels later, run the installer again.',
+    ])
+    if backup:
+        say('Backup of the old settings: %s' % backup)
+        say('  (to go back, run the installer again and choose "Restore a backup")')
+    say('Detailed log: %s' % LOG)
+    say('For safety you can now turn "USB debugging" off on the TV.')
+
+
+# ------------------------------------------------------------------ restore
+
+def list_backups():
+    bdir = os.path.join(WORK, 'backup')
+    return [os.path.join(bdir, n) for n in sorted(os.listdir(bdir))] if os.path.isdir(bdir) else []
+
+
+def restore(adb):
+    step(2, 3, 'Choosing the backup to restore')
+    bdir = os.path.join(WORK, 'backup')
+    items = [os.path.basename(b) for b in list_backups()]
+    if not items:
+        raise Stop('There are no backups in %s.' % bdir)
+    for i, n in enumerate(items, 1):
+        say('  %d) %s' % (i, n))
+    c = ask('Which backup should I restore?', str(len(items)))
+    if not (c.isdigit() and 1 <= int(c) <= len(items)):
+        raise Stop('Invalid choice.')
+    src = os.path.join(bdir, items[int(c) - 1])
+    step_connect(adb, 3, 3)
+    if not yes('The current Kodi settings on the TV will be replaced by the backup. Continue?', False):
+        raise Stop('Restore cancelled.')
+    restore_backup(adb, src)
+
+
+def restore_backup(adb, src):
+    """Put a backup folder made by make_backup() back on the TV and restart Kodi."""
+    stop_kodi(adb)
+    tmp = tempfile.mkdtemp(dir=WORK)
+    tarpath = os.path.join(src, 'userdata.tar')
+    if os.path.exists(tarpath):
+        with tarfile.open(tarpath) as t:
+            for m in t.getmembers():
+                if m.name.startswith('/') or '..' in m.name.split('/') or not (m.isfile() or m.isdir()):
+                    raise Stop('Invalid backup: %s' % m.name)
+            t.extractall(tmp)
+        local = os.path.join(tmp, 'userdata')
+    else:
+        local = os.path.join(src, 'userdata')
+    if not os.path.isdir(local):
+        raise Stop('The backup does not contain the userdata folder.')
+    db = '%s/userdata/Database' % KODI_HOME
+    adb.sh('rm -f %s/Addons*.db-journal' % db)
+    say('  Copying the backup to the TV…')
+    adb.push(local, KODI_HOME + '/', timeout=1800)
+    shutil.rmtree(tmp, ignore_errors=True)
+    start_kodi(adb)
+    ok('Backup restored and Kodi restarted.')
+
+
+# ------------------------------------------------------------------ main
+
+def main():
+    os.makedirs(WORK, exist_ok=True)
+    log('==== start %s, Python %s, %s' % (datetime.datetime.now().isoformat(), sys.version.split()[0], platform.platform()))
+    print()
+    say('╔' + '═' * 62 + '╗', 'c')
+    say('║   Bingie + Stream4Me installer for Android TVs               ║', 'c')
+    say('╚' + '═' * 62 + '╝', 'c')
+    bullets([
+        'This program installs on your TV, from this PC and automatically:',
+        '  • Kodi 21 (if missing)  • the Stream4Me source and Stream4Me',
+        '  • the Bingie skin, with the channels you choose (RaiPlay, Mediaset Infinity,',
+        '    La7, …) as Home rows, side menu, search and "Continue watching".',
+        'It guides you step by step. It takes about 10 minutes.',
+    ])
+    print()
+    say('  1) Install / update')
+    say('  2) Restore a backup')
+    say('  3) Quit')
+    choice = ask('Choice', '1')
+    if choice == '3':
+        return 0
+    adb = step_adb(1, 3 if choice == '2' else TOTAL)
+    if choice == '2':
+        restore(adb)
+        return 0
+    chosen, names = step_sources()
+    step_tv_prepare()
+    step_connect(adb)
+    dev = step_device(adb)
+    fresh = step_kodi(adb, dev)
+    step_first_run(adb)
+    backup = step_backup(adb, dev, fresh)
+    kit_version = step_install(adb, chosen)
+    done = step_start(adb, kit_version)
+    finale(done, backup, names)
+    return 0
+
+
+if __name__ == '__main__':
+    code = 1
+    try:
+        code = main()
+    except Stop as e:
+        print()
+        say('✖ ' + str(e), 'r')
+        say('Details in the log: %s' % LOG)
+    except KeyboardInterrupt:
+        print()
+        say('Interrupted.', 'y')
+    except Exception:
+        import traceback
+        log(traceback.format_exc())
+        say('✖ Unexpected error: %s' % sys.exc_info()[1], 'r')
+        say('Send the file %s to whoever gave you the installer.' % LOG)
+    if os.environ.get('BINGIE_NO_PAUSE') != '1':
+        try:
+            input('\nPress ENTER to close.')
+        except EOFError:
+            pass
+    sys.exit(code)
