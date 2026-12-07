@@ -6,7 +6,7 @@ What it does
   - Kodi 21 (if it is not there yet)
   - the Stream4Me source and Stream4Me
   - the Bingie skin, with the Stream4Me channels you choose (RaiPlay,
-    Mediaset Infinity, La7, Pluto TV, Discovery+, StreamingCommunity) as
+    Mediaset Infinity, La7, Pluto TV, Discovery+, …) as
     Home rows, side menu entries, search results and "Continue watching"
 
 What you need

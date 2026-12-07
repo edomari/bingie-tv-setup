@@ -22,7 +22,6 @@ debugging. The installer:
 | La7 | TV programmes, Movies |
 | Pluto TV | On demand |
 | Discovery+ | Programmes |
-| StreamingCommunity | Top 10 movies / TV shows today, Trending, Recently added |
 
 RaiPlay, Mediaset Infinity and La7 are chosen by default. Running the installer again
 changes the channels.
