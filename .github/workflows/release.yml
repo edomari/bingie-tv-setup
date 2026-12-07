@@ -94,23 +94,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # each image gets a virtual display plus fontconfig and one font family, as any desktop has
         include:
           - image: fedora:latest
-            setup: dnf -y -q install xorg-x11-server-Xvfb
+            setup: dnf -y -q install xorg-x11-server-Xvfb fontconfig dejavu-sans-fonts
           - image: fedora:40
-            setup: dnf -y -q install xorg-x11-server-Xvfb
-          - image: debian:11
-            setup: apt-get -qq update && apt-get -qq install -y xvfb >/dev/null
+            setup: dnf -y -q install xorg-x11-server-Xvfb fontconfig dejavu-sans-fonts
+          - image: debian:12
+            setup: apt-get -qq update && apt-get -qq install -y xvfb fontconfig fonts-dejavu-core >/dev/null
           - image: debian:13
-            setup: apt-get -qq update && apt-get -qq install -y xvfb >/dev/null
+            setup: apt-get -qq update && apt-get -qq install -y xvfb fontconfig fonts-dejavu-core >/dev/null
           - image: ubuntu:20.04
-            setup: apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y xvfb >/dev/null
+            setup: apt-get -qq update && DEBIAN_FRONTEND=noninteractive apt-get -qq install -y xvfb fontconfig fonts-dejavu-core >/dev/null
           - image: ubuntu:24.04
-            setup: apt-get -qq update && apt-get -qq install -y xvfb >/dev/null
+            setup: apt-get -qq update && apt-get -qq install -y xvfb fontconfig fonts-dejavu-core >/dev/null
           - image: opensuse/tumbleweed
-            setup: zypper -nq install xorg-x11-server-Xvfb
+            setup: zypper -nq install xorg-x11-server-Xvfb fontconfig dejavu-fonts
           - image: archlinux:latest
-            setup: pacman -Syq --noconfirm xorg-server-xvfb >/dev/null
+            setup: pacman -Syq --noconfirm xorg-server-xvfb fontconfig ttf-dejavu >/dev/null
     steps:
       - uses: actions/download-artifact@v8
         with:
