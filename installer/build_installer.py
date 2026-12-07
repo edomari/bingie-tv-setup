@@ -2,7 +2,7 @@
 """Assemble the end-user package: dist/BingieTV-Installer-<kit version>.zip
 
   BingieTV-Installer-<ver>/
-    Install-Mac.command, README.txt
+    Install-Mac.command
     app/bingie_tv_installer.py (engine + console), app/bingie_tv_gui.py (wizard), app/templates/ (default Stream4Me settings)
     app/kit/service.bingie.s4me-<ver>.zip   (built by ../kit/build_kit.py)
 
@@ -17,8 +17,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.join(os.path.dirname(HERE), 'kit')
 KIT_DIST = os.path.join(KIT, 'dist')
 OUT = os.path.join(HERE, 'dist')
-CRLF = ('.txt',)
-LAUNCHERS = ['Install-Mac.command', 'README.txt']  # at the repo root
 
 
 def main():
@@ -41,16 +39,7 @@ def main():
         shutil.copy(os.path.join(HERE, 'app', fn), os.path.join(root, 'app'))
     shutil.copy(kit, os.path.join(root, 'app', 'kit'))
     shutil.copytree(os.path.join(HERE, 'app', 'templates'), os.path.join(root, 'app', 'templates'))
-    repo = os.path.dirname(HERE)
-    for fn in LAUNCHERS:
-        src, dst = os.path.join(repo, fn), os.path.join(root, fn)
-        if fn.endswith(CRLF):                      # Windows files need CRLF
-            with open(src, 'rb') as f:
-                data = f.read().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')
-            with open(dst, 'wb') as f:
-                f.write(data)
-        else:
-            shutil.copy2(src, dst)
+    shutil.copy2(os.path.join(os.path.dirname(HERE), 'Install-Mac.command'), root)   # the macOS launcher
     zpath = os.path.join(OUT, name + '.zip')
     with zipfile.ZipFile(zpath, 'w', zipfile.ZIP_DEFLATED) as z:
         for base, _, files in os.walk(root):

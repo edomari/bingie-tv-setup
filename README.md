@@ -65,7 +65,7 @@ contains it.
 
 | Path | Contents |
 |---|---|
-| `Install-Mac.command`, `README.txt` | the macOS launcher and the end-user readme of the zip; the launcher works both from the zip and from the repository |
+| `Install-Mac.command` | the macOS launcher; it works both from the zip and from the repository |
 | `installer/app/bingie_tv_gui.py` | the setup wizard (tkinter) |
 | `installer/app/bingie_tv_installer.py` | the installer engine, also usable as a terminal program (Python 3.8+ standard library only) |
 | `installer/app/templates/` | Stream4Me settings applied to a new installation |
