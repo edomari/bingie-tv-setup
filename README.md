@@ -38,8 +38,10 @@ Run anyway*.
 
 **Linux:** download `BingieTV-Setup-<version>-linux-x86_64.tar.gz`, extract it and run
 `BingieTV-Setup-<version>` (double-click it, or `./BingieTV-Setup-<version>` in a terminal).
-It is the same wizard with Python built in; it runs on distributions from 2022 on
-(glibc 2.35+: Ubuntu 22.04, Debian 12, Fedora 36 and newer).
+It is the same wizard with Python built in. It runs on any x86-64 distribution with
+glibc 2.31 or newer (Debian 11+, Ubuntu 20.04+, Fedora 32+, RHEL/Alma/Rocky 9+, openSUSE,
+Arch, Mint, …); every release is tested on Fedora, Debian, Ubuntu, openSUSE and Arch.
+On GNOME, if a double-click does not start it, right-click › *Run as a Program*.
 
 **macOS (or Linux / Windows without the setup program):** download `BingieTV-Installer-<version>.zip`
 from the Releases page (or the repository itself: *Code › Download ZIP* or `git clone`),
