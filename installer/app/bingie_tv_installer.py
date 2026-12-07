@@ -16,8 +16,9 @@ What it does, step by step:
   6. starts Kodi and checks in its log that the kit has finished.
 It can also restore an earlier backup.
 
-Uses only the Python standard library (3.8+). Start it with
-"Install-Windows.bat", "Install-Mac.command" or "install-mac-linux.sh".
+Uses only the Python standard library (3.8+). Usually started through the setup
+wizard (bingie_tv_gui.py, also BingieTV-Setup.exe / the Linux program) or
+"Install-Mac.command"; run directly, it is the terminal version.
 """
 import datetime, hashlib, io, json, os, platform, re, shutil, socket, sqlite3  # noqa: E401
 import stat, subprocess, sys, tarfile, tempfile, threading, time, urllib.request, zipfile  # noqa: E401

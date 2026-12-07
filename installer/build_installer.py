@@ -2,7 +2,7 @@
 """Assemble the end-user package: dist/BingieTV-Installer-<kit version>.zip
 
   BingieTV-Installer-<ver>/
-    Install-Windows.bat, Install-Mac.command, install-mac-linux.sh, README.txt
+    Install-Mac.command, README.txt
     app/bingie_tv_installer.py (engine + console), app/bingie_tv_gui.py (wizard), app/templates/ (default Stream4Me settings)
     app/kit/service.bingie.s4me-<ver>.zip   (built by ../kit/build_kit.py)
 
@@ -17,8 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 KIT = os.path.join(os.path.dirname(HERE), 'kit')
 KIT_DIST = os.path.join(KIT, 'dist')
 OUT = os.path.join(HERE, 'dist')
-CRLF = ('.bat', '.txt')
-LAUNCHERS = ['Install-Windows.bat', 'Install-Mac.command', 'install-mac-linux.sh', 'README.txt']  # at the repo root
+CRLF = ('.txt',)
+LAUNCHERS = ['Install-Mac.command', 'README.txt']  # at the repo root
 
 
 def main():

@@ -42,18 +42,15 @@ glibc 2.31 or newer (Debian 11+, Ubuntu 20.04+, Fedora 32+, RHEL/Alma/Rocky 9+, 
 Arch, Mint, …); every release is tested on Fedora, Debian, Ubuntu, openSUSE and Arch.
 On GNOME, if a double-click does not start it, right-click › *Run as a Program*.
 
-**macOS (or Linux / Windows without the setup program):** download `BingieTV-Installer-<version>.zip`
-from the Releases page (or the repository itself: *Code › Download ZIP* or `git clone`),
-extract it and start:
+**macOS:** download `BingieTV-Installer-<version>.zip` from the Releases page (or the
+repository itself: *Code › Download ZIP* or `git clone`), extract it and double-click
+`Install-Mac.command` (the first time: right-click › *Open*). It needs Python 3, best
+from python.org. It opens the same wizard when Python has tkinter, otherwise it runs
+the same steps in the Terminal.
 
-| System | File |
-|---|---|
-| Windows | `Install-Windows.bat` (downloads a portable Python if none is installed) |
-| macOS | `Install-Mac.command` |
-| Linux | `./install-mac-linux.sh` |
-
-These open the same wizard when Python has tkinter, otherwise they run the same steps
-in a terminal window.
+From a copy of the repository, on any system with Python 3:
+`python3 installer/app/bingie_tv_gui.py` (wizard) or
+`python3 installer/app/bingie_tv_installer.py` (terminal).
 
 The wizard explains how to turn on debugging on the TV, finds the TV on the network
 and does the rest (about 10 minutes). The TV and the PC must be on the same network.
@@ -68,7 +65,7 @@ contains it.
 
 | Path | Contents |
 |---|---|
-| `Install-Windows.bat`, `Install-Mac.command`, `install-mac-linux.sh`, `README.txt` | launchers and the end-user readme; they work both from the release package and from the repository |
+| `Install-Mac.command`, `README.txt` | the macOS launcher and the end-user readme of the zip; the launcher works both from the zip and from the repository |
 | `installer/app/bingie_tv_gui.py` | the setup wizard (tkinter) |
 | `installer/app/bingie_tv_installer.py` | the installer engine, also usable as a terminal program (Python 3.8+ standard library only) |
 | `installer/app/templates/` | Stream4Me settings applied to a new installation |

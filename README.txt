@@ -15,13 +15,14 @@ What you need
   - The TV remote at hand
 
 How to start it
-  Windows : double-click  BingieTV-Setup.exe  (or Install-Windows.bat)
+  macOS   : double-click  Install-Mac.command
+            (if macOS blocks it: right-click > Open). It needs Python 3,
+            best from python.org.
+  Windows : use BingieTV-Setup.exe from the Releases page instead
             (if Windows shows "Windows protected your PC", click
              "More info" and then "Run anyway")
-  macOS   : double-click  Install-Mac.command
-            (if macOS blocks it: right-click > Open)
-  Linux   : BingieTV-Setup-<version>-linux-x86_64.tar.gz from the Releases page,
-            or in a terminal  ./install-mac-linux.sh
+  Linux   : use BingieTV-Setup-<version>-linux-x86_64.tar.gz from the
+            Releases page instead
 
 Then follow the instructions on screen: they also explain how to turn on
 "debugging" on the TV. It takes about 10 minutes. To change the channels
