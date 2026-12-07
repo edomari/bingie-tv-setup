@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""Build BingieTV-Setup-<ver>.exe: the setup wizard as one Windows program.
+"""Build the setup wizard as one program with Python built in (PyInstaller).
 
-Run on Windows (GitHub Actions does it, see .github/workflows/release.yml):
     pip install pyinstaller pillow
-    python installer/build_windows.py
+    python installer/build_app.py
 
-The exe contains Python, the wizard (installer/app/bingie_tv_gui.py), the
-installer engine, the Stream4Me settings templates and the kit zip (built by
-kit/build_kit.py if missing). Output: installer/dist/BingieTV-Setup-<ver>.exe
+On Windows: installer/dist/BingieTV-Setup-<ver>.exe (icon + version details).
+On Linux:   installer/dist/BingieTV-Setup-<ver>-linux-x86_64.tar.gz, holding the
+            executable BingieTV-Setup-<ver> (tar keeps its executable bit).
+GitHub Actions builds both for every release (.github/workflows/release.yml); the
+Linux one is built on the oldest supported Ubuntu, so it runs on newer distributions.
+
+The program contains Python, tkinter, the wizard (installer/app/bingie_tv_gui.py),
+the installer engine, the Stream4Me settings templates and the kit zip (built by
+kit/build_kit.py if missing).
 """
-import os, re, shutil, subprocess, sys  # noqa: E401
+import os, platform, re, shutil, subprocess, sys, tarfile  # noqa: E401
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -69,22 +74,37 @@ def main():
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(WORK)
     os.makedirs(OUT, exist_ok=True)
-    icon = os.path.join(WORK, 'bingie.ico')
-    make_icon(icon)
-    vfile = os.path.join(WORK, 'version.txt')
-    version_file(vfile, ver)
-    sep = ';' if os.name == 'nt' else ':'
+    win = os.name == 'nt'
+    extra = []
+    if win:                                   # icon and Properties › Details only exist on Windows
+        icon = os.path.join(WORK, 'bingie.ico')
+        make_icon(icon)
+        vfile = os.path.join(WORK, 'version.txt')
+        version_file(vfile, ver)
+        extra = ['--icon', icon, '--version-file', vfile]
+    sep = ';' if win else ':'
     name = 'BingieTV-Setup-%s' % ver
     subprocess.run([
         sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--onefile', '--windowed',
-        '--name', name, '--icon', icon, '--version-file', vfile,
+        '--name', name] + extra + [
         '--distpath', OUT, '--workpath', os.path.join(WORK, 'pyi'), '--specpath', WORK,
         '--paths', APP,
         '--add-data', '%s%skit' % (kit, sep),
         '--add-data', '%s%stemplates' % (os.path.join(APP, 'templates'), sep),
         os.path.join(APP, 'bingie_tv_gui.py'),
     ], check=True)
-    exe = os.path.join(OUT, name + ('.exe' if os.name == 'nt' else ''))
+    exe = os.path.join(OUT, name + ('.exe' if win else ''))
+    if not win:                               # a download loses the executable bit; a tar.gz keeps it
+        tgz = os.path.join(OUT, '%s-%s-%s.tar.gz' % (name, sys.platform,
+                                                     platform.machine().replace('AMD64', 'x86_64')))
+        with tarfile.open(tgz, 'w:gz') as t:
+            info = t.gettarinfo(exe, arcname=os.path.basename(exe))
+            info.mode = 0o755
+            info.uid = info.gid = 0
+            info.uname = info.gname = ''
+            with open(exe, 'rb') as f:
+                t.addfile(info, f)
+        exe = tgz
     print('built %s (%.1f MB)' % (exe, os.path.getsize(exe) / 1e6))
 
 

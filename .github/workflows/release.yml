@@ -1,6 +1,7 @@
 # Builds the downloads and attaches them to a GitHub Release:
-#   BingieTV-Setup-<ver>.exe      Windows setup wizard (Python built in)
-#   BingieTV-Installer-<ver>.zip  every system (needs Python 3; wizard or console)
+#   BingieTV-Setup-<ver>.exe                      Windows setup wizard (Python built in)
+#   BingieTV-Setup-<ver>-linux-x86_64.tar.gz      Linux setup wizard (Python built in)
+#   BingieTV-Installer-<ver>.zip                  every system (needs Python 3; wizard or console)
 # Runs when a release is published, or by hand (Actions › Build downloads › Run workflow),
 # in which case the files are kept as workflow artifacts only.
 name: Build downloads
@@ -47,7 +48,7 @@ jobs:
       - name: Build BingieTV-Setup.exe
         run: |
           python -m pip install --upgrade pyinstaller pillow
-          python installer/build_windows.py
+          python installer/build_app.py
       - name: Check the exe finds its bundled files
         shell: bash
         run: |
@@ -59,9 +60,36 @@ jobs:
           name: windows
           path: installer/dist/*.exe
 
+  linux:
+    needs: kit
+    # the oldest supported Ubuntu: the program then runs on any newer distribution (glibc 2.35+)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: kit
+          path: kit/dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the Linux setup program
+        run: |
+          python -m pip install --upgrade pyinstaller pillow
+          python installer/build_app.py
+      - name: Check the program finds its bundled files
+        run: |
+          mkdir -p check && tar -xzf installer/dist/*.tar.gz -C check
+          XDG_DATA_HOME="$PWD/check" ./check/BingieTV-Setup-* --check
+          grep "check: " check/BingieTV/data/installer.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: installer/dist/*.tar.gz
+
   publish:
     if: github.event_name == 'release'
-    needs: [kit, windows]
+    needs: [kit, windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -70,4 +98,4 @@ jobs:
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" out/package/*.zip out/windows/*.exe --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ github.event.release.tag_name }}" out/package/*.zip out/windows/*.exe out/linux/*.tar.gz --clobber --repo "${{ github.repository }}"

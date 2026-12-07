@@ -36,7 +36,12 @@ It is a classic setup wizard (Back / Next / Cancel) with Python built in. Window
 show "Windows protected your PC" because the program is not signed: click *More info ›
 Run anyway*.
 
-**macOS, Linux (or Windows without the exe):** download `BingieTV-Installer-<version>.zip`
+**Linux:** download `BingieTV-Setup-<version>-linux-x86_64.tar.gz`, extract it and run
+`BingieTV-Setup-<version>` (double-click it, or `./BingieTV-Setup-<version>` in a terminal).
+It is the same wizard with Python built in; it runs on distributions from 2022 on
+(glibc 2.35+: Ubuntu 22.04, Debian 12, Fedora 36 and newer).
+
+**macOS (or Linux / Windows without the setup program):** download `BingieTV-Installer-<version>.zip`
 from the Releases page (or the repository itself: *Code › Download ZIP* or `git clone`),
 extract it and start:
 
@@ -51,7 +56,8 @@ in a terminal window.
 
 The wizard explains how to turn on debugging on the TV, finds the TV on the network
 and does the rest (about 10 minutes). The TV and the PC must be on the same network.
-The log is in `data/installer.log` (for the exe: `%LOCALAPPDATA%\BingieTV\data`).
+The log is in `data/installer.log` (for the setup programs: `%LOCALAPPDATA%\BingieTV\data` on Windows,
+`~/.local/share/BingieTV/data` on Linux).
 
 Started from the repository, the installer prepares the Bingie kit itself the first
 time (it downloads about 100 MB, a few extra minutes); the release package already
@@ -66,7 +72,7 @@ contains it.
 | `installer/app/bingie_tv_installer.py` | the installer engine, also usable as a terminal program (Python 3.8+ standard library only) |
 | `installer/app/templates/` | Stream4Me settings applied to a new installation |
 | `installer/build_installer.py` | builds `installer/dist/BingieTV-Installer-<ver>.zip` |
-| `installer/build_windows.py` | builds `installer/dist/BingieTV-Setup-<ver>.exe` (run on Windows, with PyInstaller) |
+| `installer/build_app.py` | builds the setup program with Python built in: `BingieTV-Setup-<ver>.exe` on Windows, `BingieTV-Setup-<ver>-linux-x86_64.tar.gz` on Linux (PyInstaller) |
 | `.github/workflows/release.yml` | on every published GitHub Release: builds both downloads and attaches them |
 | `kit/src/service.bingie.s4me/` | Kodi add-on that finishes the setup at start-up and keeps it working after Stream4Me updates |
 | `kit/sources.json` | the channels offered and their rows (each row is a path through the channel's own Stream4Me menus) |

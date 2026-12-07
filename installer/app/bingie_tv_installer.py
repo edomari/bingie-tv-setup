@@ -29,8 +29,12 @@ APP_DIR = getattr(sys, '_MEIPASS', '') if FROZEN else os.path.dirname(os.path.ab
 REPO_KIT = os.path.join(os.path.dirname(os.path.dirname(APP_DIR)), 'kit')
 IN_REPO = os.path.exists(os.path.join(REPO_KIT, 'build_kit.py'))
 IN_REPO = IN_REPO and not FROZEN
-if FROZEN:                                      # the exe unpacks to a temp folder: keep data per user
-    ROOT = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'BingieTV')
+if FROZEN:                                      # the program unpacks to a temp folder: keep data per user
+    if os.name == 'nt':
+        _base = os.environ.get('LOCALAPPDATA') or os.path.expanduser('~')
+    else:                                       # Linux / macOS: the XDG data folder
+        _base = os.environ.get('XDG_DATA_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'share')
+    ROOT = os.path.join(_base, 'BingieTV')
 else:
     ROOT = os.path.dirname(os.path.dirname(APP_DIR)) if IN_REPO else os.path.dirname(APP_DIR)
 KIT_DIR = os.path.join(APP_DIR, 'kit')

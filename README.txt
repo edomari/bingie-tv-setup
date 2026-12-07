@@ -20,7 +20,8 @@ How to start it
              "More info" and then "Run anyway")
   macOS   : double-click  Install-Mac.command
             (if macOS blocks it: right-click > Open)
-  Linux   : in a terminal  ./install-mac-linux.sh
+  Linux   : BingieTV-Setup-<version>-linux-x86_64.tar.gz from the Releases page,
+            or in a terminal  ./install-mac-linux.sh
 
 Then follow the instructions on screen: they also explain how to turn on
 "debugging" on the TV. It takes about 10 minutes. To change the channels
