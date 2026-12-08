@@ -77,6 +77,7 @@ contains it.
 | `kit/s4me/bingie_s4me.py` | Stream4Me module: rows, search rows and "Continue watching" for any channel |
 | `kit/src/service.bingie.s4me/resources/lib/bingie_menus.py` | builds Bingie's Skin Shortcuts menus for the chosen channels (used by the service and the installer) |
 | `kit/build_kit.py` | downloads Bingie and its dependencies (md5-checked) and builds `kit/dist/service.bingie.s4me-<ver>.zip` |
+| `vega/` | the source of the Kodi port for Vega OS (a patch on Kodi plus its new files) and its toolchain scripts; see `vega/README.md` |
 | `tools/` | development tools: `service.adb.bridge` + `kcmd.sh` run Kodi commands over adb |
 
 ## Build

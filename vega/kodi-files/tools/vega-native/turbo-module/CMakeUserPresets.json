@@ -1,0 +1,13 @@
+{
+    "version": 5,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 24,
+        "patch": 0
+    },
+    "include": [
+        "/home/eldom/Vega/xbmc/tools/vega-native/turbo-module/build/private/vodka/aarch64-release/root__home_eldom_Vega_xbmc_tools_vega-native_turbo-module/CMakePresets.json",
+        "/home/eldom/Vega/xbmc/tools/vega-native/turbo-module/build/private/vodka/armv7-release/root__home_eldom_Vega_xbmc_tools_vega-native_turbo-module/CMakePresets.json",
+        "/home/eldom/Vega/xbmc/tools/vega-native/turbo-module/build/private/vodka/x86_64-release/root__home_eldom_Vega_xbmc_tools_vega-native_turbo-module/CMakePresets.json"
+    ]
+}

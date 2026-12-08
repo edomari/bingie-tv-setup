@@ -1,0 +1,35 @@
+{
+  "name": "kodi-vega",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "start": "react-native start",
+    "build:release": "react-native build-vega --build-type Release --build-version 1.0.0 --build-number 1",
+    "build:debug": "react-native build-vega --build-type Debug --build-version 1.0.0 --build-number 1",
+    "build": "npm run build:release"
+  },
+  "dependencies": {
+    "@amazon-devices/react-native-kepler": "^4.0.0",
+    "@kodi/vega-server": "file:./turbo-module",
+    "react": "19.2.8",
+    "react-native": "0.83.10"
+  },
+  "devDependencies": {
+    "@amazon-devices/kepler-cli-platform": "^0",
+    "@react-native-community/cli": "20.2.0",
+    "@react-native/babel-preset": "0.83.10",
+    "@react-native/metro-config": "0.83.10",
+    "@types/react": "^19.0.0",
+    "typescript": "5.8.3"
+  },
+  "kepler": {
+    "projectType": "application",
+    "appName": "Kodi",
+    "targets": [
+      "tv"
+    ]
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

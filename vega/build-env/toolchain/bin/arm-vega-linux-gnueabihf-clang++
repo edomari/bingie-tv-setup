@@ -1,0 +1,6 @@
+#!/bin/bash
+. "$(dirname "$0")/../env.sh"
+link=1
+for a in "$@"; do case "$a" in -c|-S|-E|-M|-MM) link=0;; esac; done
+if [ $link = 1 ]; then exec "$VEGA_CLANG_BIN/clang++" $VEGA_CFLAGS $VEGA_CXXFLAGS "$@" $VEGA_LDFLAGS $VEGA_CXXLDFLAGS; fi
+exec "$VEGA_CLANG_BIN/clang++" $VEGA_CFLAGS $VEGA_CXXFLAGS "$@"

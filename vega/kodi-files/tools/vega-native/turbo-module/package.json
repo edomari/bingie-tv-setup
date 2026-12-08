@@ -1,0 +1,25 @@
+{
+  "name": "@kodi/vega-server",
+  "version": "0.0.1",
+  "private": true,
+  "main": "dist/KodiServer.js",
+  "types": "dist/KodiServer.d.ts",
+  "files": ["dist", "react-native.config.js"],
+  "scripts": {
+    "codegen": "keplerscript-turbomodule-api codegen src/KodiServer.ts -o kepler/turbo-modules/ -s KodiServerTurboModule",
+    "build:js": "tsc -p tsconfig.json",
+    "build:native": "if command -v vega >/dev/null 2>&1; then vega build -b Release; else kepler build -b Release; fi",
+    "build": "npm run build:js && npm run build:native",
+    "prepare": "npm run build"
+  },
+  "dependencies": {
+    "@amazon-devices/keplerscript-turbomodule-api": "^1.0.0"
+  },
+  "devDependencies": {
+    "typescript": "5.8.3"
+  },
+  "kepler": {
+    "projectType": "turbomodule",
+    "targets": ["tv"]
+  }
+}

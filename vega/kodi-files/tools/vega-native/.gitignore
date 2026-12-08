@@ -1,0 +1,8 @@
+node_modules/
+build/
+turbo-module/node_modules/
+turbo-module/build/
+turbo-module/dist/
+turbo-module/kepler/turbo-modules/generated/
+turbo-module/prebuilt/
+assets/raw/kodi/

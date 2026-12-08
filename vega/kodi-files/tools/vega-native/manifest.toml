@@ -1,0 +1,50 @@
+schema-version = 1
+
+[package]
+title = "Kodi"
+version = "1.0.0"
+id = "tv.kodi.vega"
+icon = "@image/kodi.png"
+
+[os.version]
+min = "1.2"
+target = "1.2"
+
+[needs]
+
+[[needs.module]]
+id = "/com.amazon.kepler.keplerscript_4@IKeplerScript_0"
+
+[components]
+
+[[components.interactive]]
+id = "tv.kodi.vega.main"
+runtime-module = "/com.amazon.kepler.runtime.react_native_kepler_4@IReactNativeKepler_0"
+launch-type = "singleton"
+categories = ["com.amazon.category.main"]
+
+[wants]
+
+# On-screen keyboard for Kodi's text inputs.
+[[wants.service]]
+id = "com.amazon.inputmethod.service"
+
+# Media pipeline services (surface view and video playback).
+[[wants.service]]
+id = "com.amazon.media.server"
+
+[[wants.service]]
+id = "com.amazon.mediametrics.service"
+
+[[wants.service]]
+id = "com.amazon.mediabuffer.service"
+
+[[wants.service]]
+id = "com.amazon.mediatransform.service"
+
+# Audio output.
+[[wants.service]]
+id = "com.amazon.audio.stream"
+
+[[wants.service]]
+id = "com.amazon.audio.control"

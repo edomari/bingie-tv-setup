@@ -1,0 +1,353 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 61bab81476..6f070aee43 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -490,7 +490,7 @@ elseif(CORE_USE_PCH)
+ endif()
+ 
+ # main binary
+-if(NOT CORE_SYSTEM_NAME STREQUAL android)
++if(NOT CORE_SYSTEM_NAME STREQUAL android AND NOT TARGET_VEGA)
+   if(CORE_SYSTEM_NAME STREQUAL windowsstore)
+     winstore_add_target_properties(${APP_NAME_LC})
+   endif()
+@@ -585,7 +585,7 @@ if(WIN32)
+     set_target_properties(${APP_NAME_LC} PROPERTIES VS_USER_PROPS ${VCPROJECT_PROPS_FILE}
+                           VS_WINDOWS_TARGET_PLATFORM_MIN_VERSION ${VS_MINIMUM_SDK_VERSION})
+   endif()
+-elseif(CORE_SYSTEM_NAME STREQUAL android)
++elseif(CORE_SYSTEM_NAME STREQUAL android OR TARGET_VEGA)
+   # Nothing
+ elseif(CORE_SYSTEM_NAME STREQUAL darwin_embedded OR CORE_SYSTEM_NAME STREQUAL osx)
+   # Build all apple app target as bundled and dont sign.
+diff --git a/cmake/scripts/linux/ArchSetup.cmake b/cmake/scripts/linux/ArchSetup.cmake
+index bf05ac9c5e..b499ebb61c 100644
+--- a/cmake/scripts/linux/ArchSetup.cmake
++++ b/cmake/scripts/linux/ArchSetup.cmake
+@@ -1,7 +1,11 @@
+ include(cmake/scripts/linux/Linkers.txt)
+ 
+ # Main cpp
+-set(CORE_MAIN_SOURCE ${CMAKE_SOURCE_DIR}/xbmc/platform/posix/main.cpp)
++if("vega" IN_LIST CORE_PLATFORM_NAME_LC)
++  set(CORE_MAIN_SOURCE ${CMAKE_SOURCE_DIR}/xbmc/platform/vega/main.cpp)
++else()
++  set(CORE_MAIN_SOURCE ${CMAKE_SOURCE_DIR}/xbmc/platform/posix/main.cpp)
++endif()
+ 
+ # we always want to use GNU features if available, so set _GNU_SOURCE
+ list(APPEND ARCH_DEFINES -DTARGET_POSIX -DTARGET_LINUX -D_GNU_SOURCE)
+diff --git a/cmake/scripts/wasm/ExtraTargets.cmake b/cmake/scripts/wasm/ExtraTargets.cmake
+index 46cddefaa2..72f0c29d63 100644
+--- a/cmake/scripts/wasm/ExtraTargets.cmake
++++ b/cmake/scripts/wasm/ExtraTargets.cmake
+@@ -51,3 +51,4 @@ if(TARGET ${APP_NAME_LC}::Python)
+ endif()
+ 
+ include(${CMAKE_SOURCE_DIR}/cmake/scripts/wasm/TizenTargets.cmake)
++include(${CMAKE_SOURCE_DIR}/cmake/scripts/wasm/VegaTargets.cmake)
+diff --git a/docs/README.WASM.md b/docs/README.WASM.md
+index e36c23d859..4e6032edd7 100644
+--- a/docs/README.WASM.md
++++ b/docs/README.WASM.md
+@@ -5,6 +5,8 @@
+ 
+ The guide covers cross-compiling Kodi's dependencies and the application itself for the `wasm32-unknown-emscripten` target using **[Kodi's unified depends build system](../tools/depends/README.md)**, running the result in a browser, and packaging it for a Samsung TV. Please read it in full before you proceed to familiarize yourself with the build procedure.
+ 
++For Amazon Fire TV devices running Vega OS, see **[tools/wasm/vega/README.md](../tools/wasm/vega/README.md)**.
++
+ Installing the Tizen SDK, pairing a TV and creating the Samsung signing certificates are one-time steps documented separately in **[README.Tizen.md](README.Tizen.md)**. Binary add-ons are out of scope; they are not built for WASM.
+ 
+ This guide targets **Emscripten SDK 6.0.13**. The host setup instructions have been tested only on **macOS**; other host operating systems are currently unverified.
+diff --git a/tools/depends/configure.ac b/tools/depends/configure.ac
+index 33c6dbc63b..bd11277ddd 100644
+--- a/tools/depends/configure.ac
++++ b/tools/depends/configure.ac
+@@ -433,6 +433,22 @@ case $host in
+     target_platform="webos"
+     app_rendersystem="gles"
+   ;;
++  arm-vega-linux-gnueabihf)
++    meson_cpu="arm"
++    if test "x$use_cpu" = "xauto"; then
++      use_cpu="armeabi-v7a"
++    fi
++    use_toolchain="${use_toolchain:-/usr}"
++    platform_cppflags="-DPIC -D_LARGEFILE_SOURCE -D_LARGEFILE64_SOURCE -D_FILE_OFFSET_BITS=64"
++    platform_cflags="-fPIC"
++    platform_cxxflags="$platform_cflags"
++    optimize_flags="-O2"
++    platform_ldflags="-Wl,-rpath-link=$prefix/$deps_dir/lib"
++    platform_os="linux"
++    meson_system="linux"
++    target_platform="vega"
++    app_rendersystem="gles"
++  ;;
+   arm*-*-linux-gnu*|arm*-*-linux-uclibc*|aarch64*-*-linux-gnu*|aarch*-*-linux-be*)
+     case $host in
+       arm*-*-linux-gnu*|arm*-*-linux-uclibc*)
+@@ -616,7 +632,8 @@ esac
+ 
+ # Android NDK < 28 has issues with iconv when built with newer SDK
+ # unsure why webos requires special handling
+-if test "$platform_os" = "android" || test "$target_platform" = "webos" || test "$platform_os" = "wasm"; then
++# Vega OS apps cannot load glibc's gconv modules, so glibc iconv converts nothing
++if test "$platform_os" = "android" || test "$target_platform" = "webos" || test "$target_platform" = "vega" || test "$platform_os" = "wasm"; then
+   need_libiconv=1
+   ac_cv_search_iconv_open=-liconv
+ else
+diff --git a/tools/depends/target/Makefile b/tools/depends/target/Makefile
+index a983ff3601..04c2d626f5 100644
+--- a/tools/depends/target/Makefile
++++ b/tools/depends/target/Makefile
+@@ -131,6 +131,12 @@ ifeq ($(OS),linux)
+     EXCLUDED_DEPENDS += dbus mtdev libevdev libinput linux-system-x11-libs pipewire mesa
+   endif
+ 
++  ifeq ($(TARGET_PLATFORM),vega)
++    # The Vega SDK sysroot provides GLES; input, audio and windowing go
++    # through Vega OS APIs instead of the Linux stacks.
++    EXCLUDED_DEPENDS += dbus mtdev libevdev libinput libudev libdrm libxkbcommon alsa-lib pipewire linux-system-x11-libs mesa
++  endif
++
+   ifneq (,$(findstring gbm,$(TARGET_PLATFORM)))
+     DEPENDS += hwdata libdisplay-info
+   endif
+diff --git a/tools/depends/target/libdvdcss/Makefile b/tools/depends/target/libdvdcss/Makefile
+index 996e6d00b9..97bfac071c 100644
+--- a/tools/depends/target/libdvdcss/Makefile
++++ b/tools/depends/target/libdvdcss/Makefile
+@@ -20,7 +20,7 @@ CONFIGURE = $(NATIVEPREFIX)/bin/python3 $(NATIVEPREFIX)/bin/meson setup \
+   -Denable_examples=false \
+   . build
+ 
+-ifeq ($(TARGET_PLATFORM),webos)
++ifneq (,$(filter webos vega,$(TARGET_PLATFORM)))
+   CONFIGURE += -DPATH_MAX=2048
+ endif
+ 
+diff --git a/tools/depends/target/mariadb/Makefile b/tools/depends/target/mariadb/Makefile
+index ac62249d92..5aa70b95c2 100644
+--- a/tools/depends/target/mariadb/Makefile
++++ b/tools/depends/target/mariadb/Makefile
+@@ -21,7 +21,7 @@ ifeq ($(findstring appletv,$(TARGET_PLATFORM)),appletv)
+ endif
+ 
+ # webos: warning: setcontext is not implemented and will always fail
+-ifeq ($(TARGET_PLATFORM),webos)
++ifneq (,$(filter webos vega,$(TARGET_PLATFORM)))
+   PLUGIN_BUILD_FLAGS+=-DHAVE_UCONTEXT_H= -DHAVE_FILE_UCONTEXT_H=
+ endif
+ 
+diff --git a/tools/depends/target/openssl/Makefile b/tools/depends/target/openssl/Makefile
+index 311a840dd0..0bf1d35bba 100644
+--- a/tools/depends/target/openssl/Makefile
++++ b/tools/depends/target/openssl/Makefile
+@@ -6,7 +6,7 @@ DEPS = ../../Makefile.include Makefile OPENSSL-VERSION ../../download-files.incl
+ ifeq ($(OS), linux)
+   TARGETOPT=--with-zlib-include=$(PREFIX)/include --with-zlib-lib=$(PREFIX)/lib
+   CONFIGURE=./Configure no-shared zlib no-tests no-asm no-module  $(TARGETOPT) --prefix=$(PREFIX) --libdir=lib
+-  ifeq ($(TARGET_PLATFORM),webos)
++  ifneq (,$(filter webos vega,$(TARGET_PLATFORM)))
+     CONFIGURE+= linux-armv4
+     # Need to add "no-async" to avoid "setcontext is not implemented and will always fail" warning
+     TARGETOPT+= no-async
+diff --git a/tools/depends/target/python3/Makefile b/tools/depends/target/python3/Makefile
+index 9fa89b0295..e98d637664 100644
+--- a/tools/depends/target/python3/Makefile
++++ b/tools/depends/target/python3/Makefile
+@@ -41,7 +41,7 @@ endif
+ 
+ ifeq ($(OS), linux)
+   EXTRA_CONFIGURE=ac_cv_pthread=yes
+-  ifeq ($(TARGET_PLATFORM),webos)
++  ifneq (,$(filter webos vega,$(TARGET_PLATFORM)))
+     # Force intl check to succeed
+     EXTRA_CONFIGURE+=ac_cv_lib_intl_textdomain=yes
+   endif
+diff --git a/tools/depends/target/pythonmodule-pil/Makefile b/tools/depends/target/pythonmodule-pil/Makefile
+index e9a6d72ebc..d03e6dca41 100644
+--- a/tools/depends/target/pythonmodule-pil/Makefile
++++ b/tools/depends/target/pythonmodule-pil/Makefile
+@@ -89,7 +89,7 @@ ifeq ($(OS),android)
+                           -e "s/\.*with.*joinpath('\(.*\)').*/__file__ = os.path.join(os.environ[\"KODI_ANDROID_LIBS\"], '\1')/" \
+                           -e 's/^        /    /' \
+                               _imaging*.py
+-else ifeq ($(TARGET_PLATFORM),webos)
++else ifneq (,$(filter webos vega,$(TARGET_PLATFORM)))
+ 	unzip -o $(PLATFORM)/dist/pillow-*.egg -d $(PILPATH)
+ endif
+ 	touch $@
+diff --git a/tools/depends/target/samba-gplv3/Makefile b/tools/depends/target/samba-gplv3/Makefile
+index d9f0cd432b..e39d2be8dd 100644
+--- a/tools/depends/target/samba-gplv3/Makefile
++++ b/tools/depends/target/samba-gplv3/Makefile
+@@ -98,7 +98,7 @@ ifeq ($(findstring apple-darwin, $(HOST)), apple-darwin)
+ 	cd $(PLATFORM); patch -p1 -i ../06-apple-fix-st_atim.patch
+ 	cd $(PLATFORM); patch -p1 -i ../07-apple-mknodat-availability.patch
+ endif
+-ifeq ($(TARGET_PLATFORM),webos)
++ifneq (,$(filter webos vega,$(TARGET_PLATFORM)))
+ 	cd $(PLATFORM); patch -p1 -i ../webos-no-readline.patch
+ endif
+ 	cd $(PLATFORM); $(CONFIGURE)
+diff --git a/xbmc/cores/AudioEngine/CMakeLists.txt b/xbmc/cores/AudioEngine/CMakeLists.txt
+index dc08ff75de..53daa209b5 100644
+--- a/xbmc/cores/AudioEngine/CMakeLists.txt
++++ b/xbmc/cores/AudioEngine/CMakeLists.txt
+@@ -161,6 +161,11 @@ if(CORE_SYSTEM_NAME STREQUAL freebsd)
+   list(APPEND HEADERS Sinks/AESinkOSS.h)
+ endif()
+ 
++if("vega" IN_LIST CORE_PLATFORM_NAME_LC)
++  list(APPEND SOURCES Sinks/AESinkVega.cpp)
++  list(APPEND HEADERS Sinks/AESinkVega.h)
++endif()
++
+ if(CORE_SYSTEM_NAME STREQUAL wasm)
+   list(APPEND SOURCES Sinks/AESinkWasmAudioWorklet.cpp)
+   list(APPEND HEADERS Sinks/AESinkWasmAudioWorklet.h)
+diff --git a/xbmc/cores/VideoPlayer/VideoRenderers/CMakeLists.txt b/xbmc/cores/VideoPlayer/VideoRenderers/CMakeLists.txt
+index db9099749b..061494d32c 100644
+--- a/xbmc/cores/VideoPlayer/VideoRenderers/CMakeLists.txt
++++ b/xbmc/cores/VideoPlayer/VideoRenderers/CMakeLists.txt
+@@ -43,7 +43,8 @@ if(TARGET ${APP_NAME_LC}::OpenGLES AND ("android" IN_LIST CORE_PLATFORM_NAME_LC
+                             "gbm" IN_LIST CORE_PLATFORM_NAME_LC OR
+                             "x11" IN_LIST CORE_PLATFORM_NAME_LC OR
+                             "wayland" IN_LIST CORE_PLATFORM_NAME_LC OR
+-                            "wasm" IN_LIST CORE_PLATFORM_NAME_LC))
++                            "wasm" IN_LIST CORE_PLATFORM_NAME_LC OR
++                            "vega" IN_LIST CORE_PLATFORM_NAME_LC))
+   list(APPEND SOURCES LinuxRendererGLES.cpp
+                       OverlayRendererGLES.cpp)
+   list(APPEND HEADERS LinuxRendererGLES.h
+diff --git a/xbmc/cores/VideoPlayer/VideoRenderers/VideoShaders/CMakeLists.txt b/xbmc/cores/VideoPlayer/VideoRenderers/VideoShaders/CMakeLists.txt
+index f9082bfa45..cd6e9c808f 100644
+--- a/xbmc/cores/VideoPlayer/VideoRenderers/VideoShaders/CMakeLists.txt
++++ b/xbmc/cores/VideoPlayer/VideoRenderers/VideoShaders/CMakeLists.txt
+@@ -36,7 +36,8 @@ if(TARGET ${APP_NAME_LC}::OpenGLES AND ("android" IN_LIST CORE_PLATFORM_NAME_LC
+                             "gbm" IN_LIST CORE_PLATFORM_NAME_LC OR
+                             "x11" IN_LIST CORE_PLATFORM_NAME_LC OR
+                             "wayland" IN_LIST CORE_PLATFORM_NAME_LC OR
+-                            "wasm" IN_LIST CORE_PLATFORM_NAME_LC))
++                            "wasm" IN_LIST CORE_PLATFORM_NAME_LC OR
++                            "vega" IN_LIST CORE_PLATFORM_NAME_LC))
+   list(APPEND SOURCES VideoFilterShaderGLES.cpp
+                       YUV2RGBShaderGLES.cpp)
+   list(APPEND HEADERS VideoFilterShaderGLES.h
+diff --git a/xbmc/interfaces/python/XBPython.cpp b/xbmc/interfaces/python/XBPython.cpp
+index 3ccb883c64..e4ea1f5e34 100644
+--- a/xbmc/interfaces/python/XBPython.cpp
++++ b/xbmc/interfaces/python/XBPython.cpp
+@@ -80,11 +80,12 @@ XBPython::XBPython()
+   // Info about interesting python envvars available
+   // at http://docs.python.org/using/cmdline.html#environment-variables
+ 
+-#if defined(TARGET_WASM)
++#if defined(TARGET_WASM) || defined(TARGET_VEGA)
+   // CPython is linked statically here, so it has no install prefix to find on a
+-  // real filesystem. The standard library is preloaded into the Emscripten VFS
+-  // as <PYTHONHOME>/lib/pythonXY.zip, which is the zip landmark getpath() looks
+-  // for; see cmake/scripts/wasm/ExtraTargets.cmake.
++  // real filesystem. The standard library is provided as
++  // <PYTHONHOME>/lib/pythonXY.zip, which is the zip landmark getpath() looks
++  // for: preloaded into the Emscripten VFS (cmake/scripts/wasm/ExtraTargets.cmake)
++  // or packaged with the app on Vega (tools/vega-native/stage.sh).
+   setenv("PYTHONHOME", CSpecialProtocol::TranslatePath("special://xbmc").c_str(), 1);
+   CLog::Log(LOGDEBUG, "PYTHONHOME -> {}", CSpecialProtocol::TranslatePath("special://xbmc"));
+ #elif !defined(TARGET_WINDOWS) && !defined(TARGET_ANDROID)
+diff --git a/xbmc/platform/linux/PlatformLinux.cpp b/xbmc/platform/linux/PlatformLinux.cpp
+index e01f8216bf..b62290379e 100644
+--- a/xbmc/platform/linux/PlatformLinux.cpp
++++ b/xbmc/platform/linux/PlatformLinux.cpp
+@@ -19,6 +19,10 @@
+ 
+ #include "utils/StringUtils.h"
+ 
++#if defined(TARGET_VEGA)
++#include "cores/AudioEngine/Sinks/AESinkVega.h"
++#endif
++
+ #if defined(HAS_ALSA)
+ #include "platform/linux/FDEventMonitor.h"
+ #endif
+@@ -27,6 +31,9 @@
+ 
+ // clang-format off
+ #if defined(HAS_GLES)
++#if defined(TARGET_VEGA)
++#include "windowing/vega/WinSystemVegaGLESContext.h"
++#endif
+ #if defined(HAVE_WAYLAND)
+ #include "windowing/wayland/WinSystemWaylandEGLContextGLES.h"
+ #endif
+@@ -68,6 +75,9 @@ bool CPlatformLinux::InitStageOne()
+   setenv("OS", "Linux", true); // for python scripts that check the OS
+ 
+ #if defined(HAS_GLES)
++#if defined(TARGET_VEGA)
++  KODI::WINDOWING::VEGA::CWinSystemVegaGLESContext::Register();
++#endif
+ #if defined(HAVE_WAYLAND)
+   KODI::WINDOWING::WAYLAND::CWinSystemWaylandEGLContextGLES::Register();
+ #endif
+@@ -93,6 +103,9 @@ bool CPlatformLinux::InitStageOne()
+ 
+   RegisterPowerManagement();
+ 
++#if defined(TARGET_VEGA)
++  CAESinkVega::Register();
++#else
+   std::string_view sink = CServiceBroker::GetAppParams()->GetAudioBackend();
+ 
+   if (sink == "alsa")
+@@ -129,6 +142,7 @@ bool CPlatformLinux::InitStageOne()
+       }
+     }
+   }
++#endif
+ 
+   m_lirc.reset(OPTIONALS::LircRegister());
+ 
+diff --git a/xbmc/platform/linux/network/NetworkLinux.cpp b/xbmc/platform/linux/network/NetworkLinux.cpp
+index f9a184d5d1..fbb56387d7 100644
+--- a/xbmc/platform/linux/network/NetworkLinux.cpp
++++ b/xbmc/platform/linux/network/NetworkLinux.cpp
+@@ -21,6 +21,7 @@
+ 
+ #include <arpa/inet.h>
+ #include <fcntl.h>
++#include <ifaddrs.h>
+ #include <net/if.h>
+ #include <net/if_arp.h>
+ #include <netinet/ip_icmp.h>
+@@ -257,6 +258,29 @@ void CNetworkLinux::queryInterfaceList()
+   char macAddrRaw[6];
+   m_interfaces.clear();
+ 
++#if defined(TARGET_VEGA)
++  // Vega OS apps see neither /proc/net nor hardware addresses, so list the
++  // non-loopback interfaces that have an IPv4 address instead.
++  struct ifaddrs* addrs = nullptr;
++  if (getifaddrs(&addrs) == 0)
++  {
++    std::vector<std::string> names;
++    for (struct ifaddrs* a = addrs; a; a = a->ifa_next)
++    {
++      if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET || (a->ifa_flags & IFF_LOOPBACK))
++        continue;
++      if (std::find(names.begin(), names.end(), a->ifa_name) != names.end())
++        continue;
++      names.emplace_back(a->ifa_name);
++      std::fill(std::begin(macAddrRaw), std::end(macAddrRaw), 0);
++      GetMacAddress(a->ifa_name, macAddrRaw);
++      m_interfaces.push_back(new CNetworkInterfaceLinux(this, a->ifa_name, macAddrRaw));
++    }
++    freeifaddrs(addrs);
++  }
++  return;
++#endif
++
+   FILE* fp = fopen("/proc/net/dev", "r");
+   if (!fp)
+   {
