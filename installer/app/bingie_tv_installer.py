@@ -70,6 +70,28 @@ KIT = 'service.bingie.s4me'
 SKIN = 'skin.bingie'
 PT_URL = 'https://dl.google.com/android/repository/platform-tools-latest-%s.zip'
 UA = {'User-Agent': 'Mozilla/5.0 (bingie-tv-installer)'}
+
+
+def use_system_certificates():
+    """The Linux program carries the OpenSSL of the system it was built on, which looks for the
+    certificates where that system keeps them: if they are not there, use this system's."""
+    import ssl
+    if os.name == 'nt' or os.environ.get('SSL_CERT_FILE'):
+        return
+    paths = ssl.get_default_verify_paths()
+    if (paths.cafile and os.path.exists(paths.cafile)) or (paths.capath and os.path.isdir(paths.capath)
+                                                           and os.listdir(paths.capath)):
+        return
+    for f in ('/etc/ssl/certs/ca-certificates.crt',          # Debian, Ubuntu, Arch
+              '/etc/pki/tls/certs/ca-bundle.crt',            # Fedora, RHEL
+              '/etc/ssl/ca-bundle.pem',                      # openSUSE
+              '/etc/ssl/cert.pem'):                          # Alpine, macOS
+        if os.path.exists(f):
+            os.environ['SSL_CERT_FILE'] = f
+            return
+
+
+use_system_certificates()
 ID_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 NEED_MB = 700
 # no console window per adb call when running as the windowed BingieTV-Setup.exe
