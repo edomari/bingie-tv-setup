@@ -13,6 +13,11 @@ On each Kodi start:
 The chosen sources are in the add-on's profile folder, sources.json:
     {"sources": ["raiplay", "mediasetplay", ...]}   (written by the PC installer)
 Without it, the "default" list of resources/payload/sources.json is used.
+
+On a Vega OS Fire TV the PC installer cannot write into Kodi's folders: there
+this add-on ships inside the Kodi package itself, with Stream4Me in
+resources/payload/s4me/, and while the PC installer runs it offers the chosen
+sources at INSTALLER_URL (adb reverse); they are copied to the profile folder here.
 """
 import hashlib, json, os, shutil, threading, time, zipfile  # noqa: E401
 
@@ -29,7 +34,14 @@ PRESETS = os.path.join(PAYLOAD, 'sources.json')
 ADDONS_DIR = xbmcvfs.translatePath('special://home/addons/')
 SSC_DIR = xbmcvfs.translatePath('special://profile/addon_data/script.skinshortcuts/')
 S4ME = 'plugin.video.s4me'
+S4ME_ZIP = os.path.join(PAYLOAD, 's4me', S4ME + '.zip')     # only in the Vega OS package
+S4ME_DATA = xbmcvfs.translatePath('special://profile/addon_data/%s/' % S4ME)
+TEMPLATES = os.path.join(PAYLOAD, 'templates')               # only in the Vega OS package
+INSTALLER_URL = 'http://127.0.0.1:47900/sources.json'       # Vega OS: the PC installer, via adb reverse
 SKIN = 'skin.bingie'
+# add-ons whose next major version breaks Bingie: auto-update off, and that version is replaced by
+# the bundled one (Kodi 22+'s official repo has Skin Shortcuts 3; Bingie is built for Skin Shortcuts 2)
+HOLD = {'script.skinshortcuts': 3}
 monitor = xbmc.Monitor()
 
 
@@ -93,45 +105,104 @@ def installed_version(aid):
 
 # ------------------------------------------------------------------ add-ons
 
+def extract_addon(zpath, aid):
+    """Unpack an add-on zip (top folder = aid) into special://home/addons, replacing any old copy."""
+    dest = os.path.join(ADDONS_DIR, aid)
+    with zipfile.ZipFile(zpath) as z:
+        for n in z.namelist():
+            if n.startswith('/') or '..' in n.split('/') or n.split('/')[0] != aid:
+                raise RuntimeError('bad path in %s: %s' % (os.path.basename(zpath), n))
+        if os.path.isdir(dest):
+            shutil.rmtree(dest, ignore_errors=True)
+        z.extractall(ADDONS_DIR)
+
+
 def install_bundled(manifest):
     """Extract bundled add-ons that are missing or older. Returns ids extracted."""
     extracted = []
     for a in manifest['addons']:
         have = installed_version(a['id'])
-        if have and vtuple(have) >= vtuple(a['version']):
+        if have and vtuple(have) >= vtuple(a['version']) and not too_new(a['id'], have):
             continue
-        dest = os.path.join(ADDONS_DIR, a['id'])
         log('installing %s %s (had %s)' % (a['id'], a['version'], have))
-        if os.path.isdir(dest):
-            shutil.rmtree(dest, ignore_errors=True)
-        with zipfile.ZipFile(os.path.join(PAYLOAD, 'addons', a['zip'])) as z:
-            for n in z.namelist():
-                if n.startswith('/') or '..' in n.split('/') or n.split('/')[0] != a['id']:
-                    raise RuntimeError('bad path in %s: %s' % (a['zip'], n))
-            z.extractall(ADDONS_DIR)
+        extract_addon(os.path.join(PAYLOAD, 'addons', a['zip']), a['id'])
         extracted.append(a['id'])
     return extracted
+
+
+def too_new(aid, version):
+    return aid in HOLD and vtuple(version)[0] >= HOLD[aid]
+
+
+def hold_updates():
+    """Turn automatic updates off for the HOLD add-ons: the same rule as the add-on's
+    "Auto-update" switch in Kodi. Kodi reads the rules again on UpdateLocalAddons."""
+    import glob, re, sqlite3  # noqa: E401
+    dbs = glob.glob(os.path.join(xbmcvfs.translatePath('special://database/'), 'Addons*.db'))
+    dbs = [d for d in dbs if re.match(r'Addons\d+\.db$', os.path.basename(d))]
+    if not dbs:
+        log('no add-on database found', xbmc.LOGWARNING)
+        return
+    db = max(dbs, key=lambda d: int(re.sub(r'\D', '', os.path.basename(d))))
+    try:
+        con = sqlite3.connect(db, timeout=30)
+        try:
+            with con:
+                for aid in HOLD:
+                    # 1 = USER_DISABLED_AUTO_UPDATE; unique index on (addonID, updateRule)
+                    con.execute('INSERT OR IGNORE INTO update_rules (addonID, updateRule) VALUES (?, 1)', (aid,))
+        finally:
+            con.close()
+    except Exception as e:
+        log('could not turn auto-update off for %s: %s' % (', '.join(HOLD), e), xbmc.LOGWARNING)
+
+
+def keep_held(manifest, state):
+    """If Kodi updated a HOLD add-on to a version Bingie cannot use, put the bundled one back."""
+    hold_updates()
+    bad = [a for a in manifest['addons'] if a['id'] in HOLD and too_new(a['id'], installed_version(a['id']) or '0')]
+    if not bad:
+        return
+    for a in bad:
+        log('downgrading %s %s to %s' % (a['id'], installed_version(a['id']), a['version']))
+        extract_addon(os.path.join(PAYLOAD, 'addons', a['zip']), a['id'])
+    xbmc.executebuiltin('UpdateLocalAddons', True)
+    for a in bad:
+        enable_addon(a['id'])
+    write_menus(state, force=True)
+    drop_menu_hash()
+    save_state(state)
+    if xbmc.getSkinDir() == SKIN:
+        xbmc.executebuiltin('ReloadSkin()')
+
+
+def enable_addon(aid):
+    """Wait until Kodi has registered aid, then enable it. False if Kodi is stopping or never saw it."""
+    for _ in range(60):
+        try:
+            det = rpc('Addons.GetAddonDetails', addonid=aid, properties=['enabled'])['addon']
+            break
+        except Exception:
+            if monitor.waitForAbort(1):
+                return False
+    else:
+        log('not registered: %s' % aid, xbmc.LOGERROR)
+        return False
+    if not det.get('enabled'):
+        try:
+            rpc('Addons.SetAddonEnabled', addonid=aid, enabled=True)
+            log('enabled %s' % aid)
+        except Exception as e:
+            log('enable failed %s: %s' % (aid, e), xbmc.LOGERROR)
+            return False
+    return True
 
 
 def enable_all(manifest):
     xbmc.executebuiltin('UpdateLocalAddons', True)
     for a in manifest['addons']:                      # manifest is in dependency order
-        for _ in range(60):                           # wait until Kodi has registered it
-            try:
-                det = rpc('Addons.GetAddonDetails', addonid=a['id'], properties=['enabled'])['addon']
-                break
-            except Exception:
-                if monitor.waitForAbort(1):
-                    return False
-        else:
-            log('not registered: %s' % a['id'], xbmc.LOGERROR)
-            continue
-        if not det.get('enabled'):
-            try:
-                rpc('Addons.SetAddonEnabled', addonid=a['id'], enabled=True)
-                log('enabled %s' % a['id'])
-            except Exception as e:
-                log('enable failed %s: %s' % (a['id'], e), xbmc.LOGERROR)
+        if not enable_addon(a['id']) and monitor.abortRequested():
+            return False
     return True
 
 
@@ -163,6 +234,35 @@ def sync_module():
     return True
 
 
+def install_s4me():
+    """Vega OS: install the Stream4Me bundled in the package. False if there is none."""
+    if not os.path.exists(S4ME_ZIP):
+        return False
+    log('installing bundled Stream4Me')
+    notify('Installing Stream4Me…', 8000)
+    extract_addon(S4ME_ZIP, S4ME)
+    xbmc.executebuiltin('UpdateLocalAddons', True)
+    return enable_addon(S4ME)
+
+
+def copy_if_missing(src, dst):
+    if os.path.exists(src) and not os.path.exists(dst):
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(src, dst)
+        return True
+    return False
+
+
+def s4me_templates(chosen):
+    """Vega OS: default Stream4Me settings, never over settings the user already has
+    (on Android the PC installer does this)."""
+    if copy_if_missing(os.path.join(TEMPLATES, 's4me_settings.xml'), os.path.join(S4ME_DATA, 'settings.xml')):
+        log('Stream4Me configured')
+    if 'streamingcommunity' in chosen:
+        copy_if_missing(os.path.join(TEMPLATES, 'streamingcommunity_data.json'),
+                        os.path.join(S4ME_DATA, 'settings_channels', 'streamingcommunity_data.json'))
+
+
 def configure_s4me():
     try:
         xbmcaddon.Addon(S4ME).setSetting('episode_info', 'true')   # TMDb stills/titles per episode
@@ -171,6 +271,35 @@ def configure_s4me():
 
 
 # ------------------------------------------------------------------- menus
+
+def import_choice():
+    """Vega OS: take over the sources the PC installer offers while it runs.
+
+    The PC cannot write into Kodi's folders there, and every app has its own /tmp,
+    so the installer serves its choice on the PC and maps this port to it (adb reverse)."""
+    if not os.path.exists(S4ME_ZIP):                  # only in the Vega OS package
+        return
+    import urllib.request
+    try:
+        with urllib.request.urlopen(INSTALLER_URL, timeout=3) as r:
+            chosen = json.loads(r.read().decode('utf-8'))['sources']
+        if not (isinstance(chosen, list) and all(isinstance(c, str) for c in chosen)):
+            raise ValueError('not a list of names')
+    except Exception as e:
+        log('no installer choice at %s (%s)' % (INSTALLER_URL, e))
+        return
+    try:
+        with open(CONFIG) as f:
+            if json.load(f).get('sources') == chosen:
+                log('sources from the PC installer: unchanged')
+                return
+    except Exception:
+        pass
+    os.makedirs(PROFILE, exist_ok=True)
+    with open(CONFIG, 'w') as f:
+        json.dump({'sources': chosen}, f)
+    log('sources from the PC installer: %s' % ', '.join(chosen))
+
 
 def chosen_sources():
     with open(PRESETS) as f:
@@ -208,11 +337,15 @@ def write_menus(state, force=False):
     state['sources'] = chosen
     state['menus'] = written
     if changed:
-        try:
-            os.remove(os.path.join(SSC_DIR, '%s.hash' % SKIN))  # force Bingie to rebuild its menus
-        except OSError:
-            pass
+        drop_menu_hash()
     return changed
+
+
+def drop_menu_hash():
+    try:
+        os.remove(os.path.join(SSC_DIR, '%s.hash' % SKIN))  # force Bingie to rebuild its menus
+    except OSError:
+        pass
 
 
 # -------------------------------------------------------------------- skin
@@ -246,20 +379,28 @@ def setup():
     state = load_state()
     kit = manifest['version']
 
-    if not xbmc.getCondVisibility('System.HasAddon(%s)' % S4ME):
+    import_choice()
+    if not xbmc.getCondVisibility('System.HasAddon(%s)' % S4ME) and not install_s4me():
         log('Stream4Me not installed, nothing to do', xbmc.LOGWARNING)
         notify('Install Stream4Me (plugin.video.s4me) first', 8000)
         return
+    if os.path.isdir(TEMPLATES):
+        s4me_templates(chosen_sources()[1])
 
     sync_module()
 
     if state.get('kit') != kit:
         notify('Installing Bingie…', 8000)
+        hold_updates()
         extracted = install_bundled(manifest)
         if not enable_all(manifest):
             return
         configure_s4me()
-        write_menus(state, force=state.get('sources') != chosen_sources()[1])
+        # a HOLD add-on put back: its newer version may have changed the menu files
+        held = any(a in HOLD for a in extracted)
+        write_menus(state, force=held or state.get('sources') != chosen_sources()[1])
+        if held:
+            drop_menu_hash()
         state['kit'] = kit
         state['installed'] = extracted
         save_state(state)
@@ -268,6 +409,8 @@ def setup():
         write_menus(state, force=True)                 # the installer changed the sources
         save_state(state)
         log('menus rewritten for sources %s' % ', '.join(state['sources']))
+    if state.get('kit') == kit:
+        keep_held(manifest, state)
 
     if not state.get('skin_switched') and xbmc.getSkinDir() == SKIN:
         # already Bingie (the PC installer sets it in guisettings.xml): nothing to

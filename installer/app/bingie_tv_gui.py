@@ -593,7 +593,7 @@ class ConnectPage(Page):
                 if not E.wait_authorized(adb, 60):
                     raise E.Stop('The TV did not allow the connection.')
             dev = E.step_device(adb)
-            return dev, E.kodi_version(adb)
+            return dev, dev['kodi'] if dev.get('vega') else E.kodi_version(adb)
 
         def done(res):
             self.attn.pack_forget()
@@ -701,7 +701,11 @@ class ReadyPage(Page):
         dev, kodi, restore = self.st['dev'], self.st['kodi'], self.st['mode'] == 'restore'
         for w in (self.cb_upgrade, self.cb_backup, self.cb_confirm):
             w.pack_forget()
-        lines = ['TV:', '      %s %s, Android %s' % (dev['brand'], dev['model'], dev['android'])]
+        vega = dev.get('vega')
+        if vega:
+            lines = ['TV:', '      Amazon Fire TV with Vega OS, CPU %s' % dev['abi']]
+        else:
+            lines = ['TV:', '      %s %s, Android %s' % (dev['brand'], dev['model'], dev['android'])]
         if dev.get('free_mb') is not None:
             lines.append('      %d MB free' % dev['free_mb'])
         if restore:
@@ -714,6 +718,16 @@ class ReadyPage(Page):
             self.next_label = 'Install'
             self.set_header('Ready to install', 'Setup is ready to set up Bingie on your TV.')
             names = [self.st['presets']['sources'][s]['name'] for s in self.st['chosen']]
+            if vega:
+                lines += ['', 'Kodi:', '      Kodi for Vega OS with Bingie and Stream4Me inside will be installed',
+                          '      ' + ('(it updates the Kodi already there; its settings and add-ons are kept)'
+                                      if kodi else '(downloaded first if it is not on this PC)'),
+                          '', 'Channels, in this order:', '      ' + ', '.join(names)]
+                self.text.configure(state='normal')
+                self.text.delete('1.0', 'end')
+                self.text.insert('1.0', '\n'.join(lines))
+                self.text.configure(state='disabled')
+                return
             old = kodi and E.vtuple(kodi) < E.KODI_MIN
             lines += ['', 'Kodi:', '      ' + ('%s will be installed' % E.KODI_VERSION if not kodi else
                                               '%s is installed' % kodi + (' (too old)' if old else ''))]
@@ -731,11 +745,13 @@ class ReadyPage(Page):
     def can_next(self):
         if self.st['mode'] == 'restore':
             return self.confirm.get()
+        if self.st['dev'].get('vega'):
+            return True
         kodi = self.st['kodi']
         return not (kodi and E.vtuple(kodi) < E.KODI_MIN and not self.upgrade.get())
 
     def leave(self, go):
-        self.st['do_backup'] = bool(self.st['kodi']) and self.backup.get()
+        self.st['do_backup'] = bool(self.st['kodi']) and self.backup.get() and not self.st['dev'].get('vega')
         go()
 
 
@@ -811,6 +827,14 @@ class WorkPage(Page):
     # the work (worker thread)
     def work_install(self):
         adb, dev, st = self.st['adb'], self.st['dev'], self.st
+        if dev.get('vega'):
+            self.mark(0, 3, 'Installing Kodi with Bingie and Stream4Me')
+            E.vega_install(adb, st['chosen'])
+            self.mark(2, 3, 'Starting Kodi and checking')
+            ok, received = E.vega_start(adb, None, st['chosen'])
+            st['channels_received'] = received
+            self.wiz.q.put(('total', 100))
+            return ok
         plan = 6
         self.mark(0, plan, 'Checking Kodi')
         fresh = False
@@ -876,6 +900,8 @@ class FinishPage(Page):
                                      'For safety you can now turn "USB debugging" off on the TV.')
             return
         names = ', '.join(st['presets']['sources'][s]['name'] for s in st['chosen'])
+        if st.get('channels_received') is False:
+            names = 'the channels Kodi already had (the default ones on a first install)'
         self.head.configure(text='Completing the Bingie TV\nSetup Wizard' if res == 'ok' else 'Almost done')
         text = ('Bingie is installed on your TV.\n\n' if res == 'ok' else
                 'Everything was copied, but Kodi did not confirm the end of the setup. '

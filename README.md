@@ -57,6 +57,18 @@ and does the rest (about 10 minutes). The TV and the PC must be on the same netw
 The log is in `data/installer.log` (for the setup programs: `%LOCALAPPDATA%\BingieTV\data` on Windows,
 `~/.local/share/BingieTV/data` on Linux).
 
+### Fire TV sticks with Vega OS
+
+Vega OS sticks (Fire TV Stick 4K Select and later) have no Android and no official Kodi,
+and the PC cannot write into an app's folders there. For them the installer installs a
+complete Kodi package with Bingie, Stream4Me and the kit inside,
+`BingieTV-Kodi-Vega-armv7.vpkg`, and leaves the chosen channels on the stick for the kit
+to pick up. Setup recognises a Vega stick by itself. It takes the package from the
+Downloads folder or the folder next to the setup program, or downloads it from the
+latest release (which only works while the repository is public). The stick needs
+developer mode and ADB debugging, like other Fire TVs. Backups are not possible on Vega
+OS: the PC cannot read Kodi's settings there.
+
 Started from the repository, the installer prepares the Bingie kit itself the first
 time (it downloads about 100 MB, a few extra minutes); the release package already
 contains it.
@@ -72,6 +84,7 @@ contains it.
 | `installer/build_installer.py` | builds `installer/dist/BingieTV-Installer-<ver>.zip` |
 | `installer/build_app.py` | builds the setup program with Python built in: `BingieTV-Setup-<ver>.exe` on Windows, `BingieTV-Setup-<ver>-linux-x86_64.tar.gz` on Linux (PyInstaller) |
 | `.github/workflows/release.yml` | on every published GitHub Release: builds both downloads and attaches them |
+| `installer/build_vega.py` | builds `installer/dist/BingieTV-Kodi-Vega-armv7.vpkg`, Kodi for Vega OS with the kit, Stream4Me and the Stream4Me settings inside (needs the Vega SDK and a Vega build of Kodi; `--upload TAG` attaches it to a release) |
 | `kit/src/service.bingie.s4me/` | Kodi add-on that finishes the setup at start-up and keeps it working after Stream4Me updates |
 | `kit/sources.json` | the channels offered and their rows (each row is a path through the channel's own Stream4Me menus) |
 | `kit/s4me/bingie_s4me.py` | Stream4Me module: rows, search rows and "Continue watching" for any channel |
@@ -91,6 +104,14 @@ the zip and the Windows exe, checks the exe (`--check`) and attaches the downloa
 release. Locally, the command above builds the kit if it is missing (about 100 MB; the dependencies stay in `kit/cache/`),
 then the package in `installer/dist/`. Kodi, Stream4Me and adb are not included: the
 installer downloads them from their official sources when it runs.
+
+The Vega OS package cannot be built on GitHub (it needs the Vega SDK). Build it on a
+PC that has the SDK and a Vega build of Kodi staged by its `stage.sh`, and attach it to
+the release:
+
+```
+python3 -I installer/build_vega.py --upload v1.2.0
+```
 
 After changing the kit, raise `version` in `kit/src/service.bingie.s4me/addon.xml`:
 the service re-applies the setup only when the version changes.

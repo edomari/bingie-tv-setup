@@ -16,6 +16,12 @@ What it does, step by step:
   6. starts Kodi and checks in its log that the kit has finished.
 It can also restore an earlier backup.
 
+On a Fire TV with Vega OS the PC cannot write into Kodi's folders: there it
+installs a Kodi package with Bingie, Stream4Me and the kit inside
+(BingieTV-Kodi-Vega-armv7.vpkg, made by installer/build_vega.py), leaves the
+chosen channels in /tmp/bingie-tv for the kit, starts Kodi and follows the kit
+in the Fire TV's log. No backup there: the PC cannot read Kodi's settings.
+
 Uses only the Python standard library (3.8+). Usually started through the setup
 wizard (bingie_tv_gui.py, also BingieTV-Setup.exe / the Linux program) or
 "Install-Mac.command"; run directly, it is the terminal version.
@@ -54,6 +60,11 @@ APK = {
 S4ME = 'plugin.video.s4me'
 S4ME_URL = 'https://github.com/stream4me/addon/archive/stable.zip'
 S4ME_REPO = ('S4me repo', 'https://stream4me.github.io/repo/')   # Kodi File manager source for Stream4Me
+# Vega OS Fire TV sticks: Kodi is a .vpkg with Bingie + Stream4Me inside (installer/build_vega.py)
+VEGA_APP = 'tv.kodi.vega'
+VEGA_PKG = 'BingieTV-Kodi-Vega-armv7.vpkg'
+VEGA_URL = 'https://github.com/edomari/bingie-tv-setup/releases/latest/download/' + VEGA_PKG
+VEGA_PORT = 47900                               # the kit in Kodi asks 127.0.0.1:47900 for the channels (adb reverse)
 TEMPLATES = os.path.join(APP_DIR, 'templates')
 KIT = 'service.bingie.s4me'
 SKIN = 'skin.bingie'
@@ -405,13 +416,14 @@ TV_GUIDES = {
         '5. Write down the TV\'s IP address: Settings › Network & Internet ›',
         '   your network (e.g. 192.168.1.50). You will need it if I cannot find the TV.',
     ]),
-    '2': ('Amazon Fire TV / Fire TV Stick', [
+    '2': ('Amazon Fire TV / Fire TV Stick (Fire OS or Vega OS)', [
         '1. Settings › My Fire TV › About',
         '2. Press OK 7 times on the device name (the first line),',
         '   until "You are now a developer" appears.',
         '3. Go back to My Fire TV › Developer options',
-        '4. Turn on "ADB debugging" and "Apps from Unknown Sources".',
+        '4. Turn on "ADB debugging" (and "Apps from Unknown Sources", if it is there).',
         '5. IP address: My Fire TV › About › Network (e.g. 192.168.1.50).',
+        'Setup finds out by itself whether the stick runs Fire OS or Vega OS.',
     ]),
 }
 
@@ -521,7 +533,7 @@ def step_connect(adb, n=4, total=TOTAL):
     ready = [ln.split()[0] for ln in out.splitlines()[1:] if ln.strip() and ln.split()[1:2] == ['device']]
     for dev in ready:
         adb.serial = dev
-        model = adb.sh('getprop ro.product.model')
+        model = adb.sh('getprop ro.product.model 2>/dev/null') or ('Fire TV (Vega OS)' if is_vega(adb) else dev)
         if yes('Found "%s" (%s). Is this the right TV?' % (model, dev)):
             return
     adb.serial = None
@@ -564,6 +576,8 @@ def step_connect(adb, n=4, total=TOTAL):
 
 
 def step_device(adb):
+    if is_vega(adb):
+        return vega_device(adb)
     info = {
         'brand': adb.sh('getprop ro.product.manufacturer'),
         'model': adb.sh('getprop ro.product.model'),
@@ -986,7 +1000,8 @@ def finale(done, backup, names):
     bullets([
         'On the TV, the first time Bingie opens it shows a setup wizard:',
         '  choose "Set recommended options", then "Get started with Bingie".',
-        'Home has rows from: %s.' % ', '.join(names),
+        'Home has rows from: %s.' % ', '.join(names) if names else
+        'Home has rows from the channels Kodi already had (the default ones on a first install).',
         '  "Continue watching" appears after the first movie or episode.',
         'The side menu has an entry for each of them, and search shows their results.',
         'To change the channels later, run the installer again.',
@@ -1025,6 +1040,9 @@ def restore(adb):
 
 def restore_backup(adb, src):
     """Put a backup folder made by make_backup() back on the TV and restart Kodi."""
+    if is_vega(adb):
+        raise Stop('On a Fire TV with Vega OS, Kodi\'s settings cannot be reached from the PC, '
+                   'so backups cannot be restored there.')
     stop_kodi(adb)
     tmp = tempfile.mkdtemp(dir=WORK)
     tarpath = os.path.join(src, 'userdata.tar')
@@ -1046,6 +1064,207 @@ def restore_backup(adb, src):
     shutil.rmtree(tmp, ignore_errors=True)
     start_kodi(adb)
     ok('Backup restored and Kodi restarted.')
+
+# ------------------------------------------------------------------ Vega OS
+
+def is_vega(adb):
+    """Vega OS (Fire TV Stick 4K Select and later): Linux, apps installed with vpm, no getprop."""
+    return adb.sh('test -x /usr/bin/vpm && echo VEGA || echo NO') == 'VEGA'
+
+
+def vega_kodi_version(adb):
+    """Version of the installed Kodi package (e.g. '1.2.0'), or None."""
+    out = adb.sh('vpm info %s --package 2>/dev/null' % VEGA_APP)
+    m = re.search(r'version\W+(\d+(?:\.\d+)+)', out, re.I)
+    return m.group(1) if m else None
+
+
+def vega_device(adb):
+    arch = adb.sh('uname -m')
+    info = {'vega': True, 'brand': 'Amazon', 'model': 'Fire TV (Vega OS)', 'android': None,
+            'abis': [arch], 'abi': arch, 'free_mb': None}
+    say('  TV: Amazon Fire TV with Vega OS, CPU %s' % arch)
+    if not arch.startswith('armv7') and not arch.startswith('armv8l'):
+        raise Stop('This Fire TV has a %s processor: the Kodi package is only built for armv7 Vega sticks.' % arch)
+    info['kodi'] = vega_kodi_version(adb)
+    return info
+
+
+def vega_package():
+    """The Kodi package for Vega OS: next to the installer, in Downloads, or from the latest release."""
+    dirs = []
+    if FROZEN:
+        dirs.append(os.path.dirname(os.path.abspath(sys.executable)))
+    if IN_REPO:
+        dirs.append(os.path.join(os.path.dirname(APP_DIR), 'dist'))
+    dirs += [ROOT, os.path.join(os.path.expanduser('~'), 'Downloads')]
+    found = []
+    for d in dirs:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        found += [os.path.join(d, n) for n in names if n.startswith('BingieTV-Kodi-Vega') and n.endswith('.vpkg')]
+    if found:
+        return max(found, key=os.path.getmtime)
+    cached = os.path.join(DL, VEGA_PKG)
+    if os.path.exists(cached) and time.time() - os.path.getmtime(cached) > 12 * 3600:
+        os.remove(cached)                            # look for a newer release
+    try:
+        return download(VEGA_URL, cached, 'Kodi for Vega OS')
+    except Stop:
+        raise Stop('Kodi for Vega OS (%s) could not be downloaded.\n\n'
+                   'Download it from the Releases page of the installer and put it in your Downloads folder '
+                   '(or next to this program), then run Setup again.' % VEGA_PKG)
+
+
+def vega_stop_kodi(adb):
+    adb.sh('vlcm terminate-app --force --pkg-id %s' % VEGA_APP)
+    time.sleep(2)
+
+
+def vega_install(adb, chosen):
+    """Install the Kodi package (Bingie + Stream4Me inside) and leave the chosen channels for its kit."""
+    pkg = vega_package()
+    log('vega package %s' % pkg)
+    size_mb = os.path.getsize(pkg) // 2 ** 20
+
+    df = adb.sh('df -k /tmp | tail -1').split()
+    try:
+        free = int(df[3]) // 1024
+    except (IndexError, ValueError):
+        free = None
+    if free is not None and free < size_mb + 20:
+        raise Stop('The Fire TV has only %d MB of temporary space free, %d MB are needed.\n'
+                   'Restart the Fire TV and run Setup again.' % (free, size_mb + 20))
+    remote = '/tmp/' + VEGA_PKG
+    say('  Copying Kodi to the Fire TV (%d MB)…' % size_mb)
+    UI.progress(None, 'Copying %d MB' % size_mb)
+    try:
+        adb.push(pkg, remote, timeout=1800)
+    finally:
+        UI.progress_done()
+    try:
+        # the package version always is manifest.toml's: compare the packages' checksums
+        new = re.findall(r'[0-9a-f]{64,}', adb.sh('vpm print %s --checksum 2>/dev/null' % remote).lower())
+        have = re.findall(r'sha384:\s*([0-9a-f]{64,})', adb.sh('vpm info %s --package 2>/dev/null' % VEGA_APP).lower())
+        log('vega kodi installed=%s package=%s' % (have, new))
+        if new and have and new[0] == have[0]:
+            ok('This Kodi package is already installed')
+            vega_stop_kodi(adb)
+            return False
+        vega_stop_kodi(adb)
+        say('  Installing Kodi on the Fire TV (1-2 minutes)…')
+        rc, out = adb.run('shell', 'vpm install %s' % remote, timeout=900)
+        if rc != 0 or re.search(r'fail|error', out, re.I):
+            raise Stop('Installing Kodi on the Fire TV failed:\n%s' % out.strip()[-400:])
+    finally:
+        adb.sh('rm -f %s' % remote)
+    ok('Kodi installed (%s)' % (vega_kodi_version(adb) or 'Vega OS'))
+    return True
+
+
+class ChoiceServer:
+    """Serves the chosen channels to the kit in Kodi while it starts.
+
+    On Vega OS the PC cannot write into Kodi's folders and every app has its own /tmp,
+    so the kit asks http://127.0.0.1:VEGA_PORT/sources.json, which adb reverse maps to this PC."""
+
+    def __init__(self, adb, chosen):
+        import http.server
+        body = json.dumps({'sources': chosen}).encode('utf-8')
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path.split('?')[0] != '/sources.json':
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                log('channels served to the Fire TV')
+
+            def log_message(self, *a):
+                pass
+
+        self.adb, self.srv = adb, None
+        try:
+            self.srv = http.server.ThreadingHTTPServer(('127.0.0.1', VEGA_PORT), Handler)
+        except OSError as e:
+            log('choice server failed: %r' % e)
+            return
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        rc, out = adb.run('reverse', 'tcp:%d' % VEGA_PORT, 'tcp:%d' % VEGA_PORT)
+        if rc != 0:
+            log('adb reverse failed: %s' % out.strip())
+
+    def close(self):
+        if self.srv:
+            self.adb.run('reverse', '--remove', 'tcp:%d' % VEGA_PORT)
+            self.srv.shutdown()
+            self.srv.server_close()
+            self.srv = None
+
+
+def vega_start(adb, kit_version, chosen):
+    """Start Kodi, hand it the chosen channels and follow the kit's lines in the Fire TV's log
+    until it has finished. Returns (done, channels_received)."""
+    server = ChoiceServer(adb, chosen)
+    try:
+        return _vega_start(adb, kit_version)
+    finally:
+        server.close()
+
+
+def _vega_start(adb, kit_version):
+    # only lines from now on: without --since the stream starts with old ones (an earlier "setup … done")
+    cmd = [adb.exe, '-s', adb.serial, 'shell', 'loggingctl log -f -S "$(date \'+%Y-%m-%d %H:%M:%S\')"']
+    log('$ ' + ' '.join(cmd))
+    lines, ended = [], threading.Event()
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **NOWIN)
+    except OSError as e:
+        log('log stream failed: %r' % e)
+        proc = None
+
+    def reader():
+        for raw in proc.stdout:
+            ln = raw.decode('utf-8', 'replace')
+            if '[%s]' % KIT in ln:
+                lines.append(ln.split('[%s]' % KIT, 1)[1].strip())
+        ended.set()
+    if proc:
+        threading.Thread(target=reader, daemon=True).start()
+        time.sleep(1)
+    adb.sh('vmsgr send pkg://%s.main' % VEGA_APP)
+    say('  Kodi is starting on the Fire TV. The first start can take 1-2 minutes…')
+    done, shown = False, 0
+    t0 = time.time()
+    while proc and time.time() - t0 < 360 and not ended.is_set():
+        time.sleep(2)
+        for msg in lines[shown:]:
+            say('    · ' + msg)
+            log('kit: ' + msg)
+        shown = len(lines)
+        joined = '\n'.join(lines)
+        if 'Traceback' in joined:
+            warn('The kit reported an error (details in %s).' % LOG)
+            break
+        if re.search(r'setup %s done' % re.escape(kit_version or ''), joined) or \
+           (kit_version is None and 'setup ' in joined and ' done' in joined) or \
+           ('done, exiting' in joined and 'setup' not in joined):
+            done = True
+            break
+    if proc:
+        proc.kill()
+    joined = '\n'.join(lines)
+    received = 'sources from the PC installer' in joined
+    if not received:
+        warn('Kodi did not receive the channel choice: it keeps the channels it had '
+             '(the default ones on a first install).')
+    return done, received
 
 
 # ------------------------------------------------------------------ main
@@ -1079,6 +1298,13 @@ def main():
     step_tv_prepare()
     step_connect(adb)
     dev = step_device(adb)
+    if dev.get('vega'):
+        step(5, TOTAL, 'Kodi with Bingie + Stream4Me (Vega OS)')
+        vega_install(adb, chosen)
+        step(8, TOTAL, 'Starting Kodi and checking')
+        done, received = vega_start(adb, None, chosen)
+        finale(done, None, names if received else None)
+        return 0
     fresh = step_kodi(adb, dev)
     step_first_run(adb)
     backup = step_backup(adb, dev, fresh)
