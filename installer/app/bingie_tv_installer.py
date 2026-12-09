@@ -274,6 +274,17 @@ def safe_extract(zpath, dest, rename_top=None):
     return tops
 
 
+def write_s4me_commit(zpath, folder):
+    """Stream4Me's updater looks for last_commit.txt: without it, at its first start it downloads
+    the whole add-on again into addons/addon-stable, which drops our bingie_s4me channel (and on
+    Vega OS stays in addon-stable). GitHub puts the commit id in the zip's comment."""
+    with zipfile.ZipFile(zpath) as z:
+        sha = z.comment.decode('ascii', 'replace').strip()
+    if re.fullmatch(r'[0-9a-f]{40}', sha):
+        with open(os.path.join(folder, 'last_commit.txt'), 'w') as f:
+            f.write(sha)
+
+
 def vtuple(v):
     out = []
     for p in str(v).replace('+', '.').replace('-', '.').split('.'):
@@ -809,6 +820,7 @@ def prepare_stage(have):
             os.remove(cached)                       # always install a recent Stream4Me
         z = download(S4ME_URL, cached, 'Stream4Me')
         safe_extract(z, stage, rename_top=S4ME)
+        write_s4me_commit(z, os.path.join(stage, S4ME))
         shutil.copy(os.path.join(payload, 'bingie_s4me.py'), os.path.join(stage, S4ME, 'channels', 'bingie_s4me.py'))
         shutil.copy(os.path.join(payload, 'sources.json'), os.path.join(stage, S4ME, 'channels', 'bingie_sources.json'))
         todo.append((S4ME, 'stable'))

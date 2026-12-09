@@ -55,6 +55,13 @@ def s4me_zip(dest):
                 if len(parts) < 2 or not parts[1] or '..' in parts[1].split('/') or info.is_dir():
                     continue
                 zout.writestr(S4ME + '/' + parts[1], zin.read(info))
+            # Stream4Me's updater looks for last_commit.txt: without it, at the first start it
+            # downloads the whole add-on again into addons/addon-stable, which drops our
+            # bingie_s4me channel. GitHub puts the commit id in the zip's comment.
+            sha = zin.comment.decode('ascii', 'replace').strip()
+            if not re.fullmatch(r'[0-9a-f]{40}', sha):
+                raise SystemExit('the Stream4Me download has no commit id')
+            zout.writestr(S4ME + '/last_commit.txt', sha)
         with zipfile.ZipFile(dest) as z:
             if S4ME + '/addon.xml' not in z.namelist():
                 raise SystemExit('the Stream4Me download has no addon.xml')
