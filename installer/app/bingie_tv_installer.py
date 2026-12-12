@@ -50,7 +50,10 @@ DL = os.path.join(WORK, 'downloads')
 LOG = os.path.join(WORK, 'installer.log')
 
 KODI_PKG = 'org.xbmc.kodi'
-KODI_HOME = '/sdcard/Android/data/org.xbmc.kodi/files/.kodi'
+KODI_HOME = '/sdcard/Android/data/org.xbmc.kodi/files/.kodi'   # Kodi's own choice; see locate_kodi()
+# Some Android 11+ devices do not let adb into Android/data: there Kodi is told to keep its data here
+KODI_ENV = '/sdcard/xbmc_env.properties'        # read by Kodi at start-up (xbmc.data=<folder>)
+KODI_OPEN_DATA = '/sdcard/kodi_data'
 KODI_VERSION = '21.3'
 KODI_MIN = (21,)
 APK = {
@@ -299,6 +302,7 @@ class Adb:
     def __init__(self, exe):
         self.exe = exe
         self.serial = None
+        self.home = KODI_HOME                       # Kodi's data folder on this device (locate_kodi)
 
     def run(self, *args, timeout=60, serial=True, check=False, binary=False):
         cmd = [self.exe] + (['-s', self.serial] if serial and self.serial else []) + list(args)
@@ -332,6 +336,10 @@ class Adb:
     def pull(self, remote, local, timeout=600):
         rc, out = self.run('pull', remote, local, timeout=timeout)
         return rc == 0 and os.path.exists(local)
+
+    def sdk(self):
+        out = self.sh('getprop ro.build.version.sdk')
+        return int(out) if out.isdigit() else 0
 
     def state(self):
         rc, out = self.run('get-state', timeout=10)
@@ -608,6 +616,58 @@ def step_connect(adb, n=4, total=TOTAL):
     ok('Connected to %s' % adb.serial)
 
 
+def locate_kodi(adb):
+    """Set adb.home to the folder where Kodi keeps its data on this device. Returns False if that
+    folder is closed to adb, so that Kodi has to be moved (open_kodi_data)."""
+    adb.home = KODI_HOME
+    m = re.search(r'^\s*xbmc\.data\s*[=:]\s*(\S.*?)\s*$', adb.sh('cat %s 2>/dev/null' % KODI_ENV), re.M)
+    if m:
+        adb.home = m.group(1).rstrip('/') + '/.kodi'
+    return not home_denied(adb)
+
+
+def home_denied(adb):
+    """True if adb may not read or write Kodi's data folder. A folder that does not exist yet is fine."""
+    if adb.home == KODI_HOME:
+        dirs = [KODI_HOME.rsplit('/files/', 1)[0], KODI_HOME]
+    else:
+        dirs = [adb.home]
+    probe = adb.home + '/.bingie_probe'
+    out = adb.sh('for d in %s; do ls "$d" 2>&1 >/dev/null; done; '
+                 'if [ -d "%s" ]; then touch "%s" 2>&1 && rm -f "%s" 2>&1; fi'
+                 % (' '.join('"%s"' % d for d in dirs), adb.home, probe, probe))
+    return 'permission denied' in out.lower() or 'not permitted' in out.lower()
+
+
+def grant_storage(adb):
+    """Let Kodi use the shared storage without asking on the TV."""
+    for perm in ('READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE'):
+        adb.sh('pm grant %s android.permission.%s 2>/dev/null' % (KODI_PKG, perm))
+    if adb.home != KODI_HOME and adb.sdk() >= 30:    # "All files access", for a folder outside Android/data
+        adb.sh('appops set %s MANAGE_EXTERNAL_STORAGE allow' % KODI_PKG)
+
+
+def open_kodi_data(adb):
+    """Make sure adb can work in Kodi's data folder (Kodi must be installed). Where Android keeps adb
+    out of Android/data, Kodi is told to use KODI_OPEN_DATA; its old folder is left as it is."""
+    if locate_kodi(adb):
+        if adb.home != KODI_HOME:
+            grant_storage(adb)                      # lost if Kodi was uninstalled in the meantime
+        return
+    if adb.home != KODI_HOME:
+        raise Stop('Kodi keeps its data in %s (set in %s), but this PC may not write there.'
+                   % (adb.home[:-len('/.kodi')], KODI_ENV))
+    say('  This device does not let the PC into Android/data: Kodi will keep its data in %s.' % KODI_OPEN_DATA)
+    stop_kodi(adb)
+    adb.sh('mkdir -p %s && touch %s/.nomedia' % (KODI_OPEN_DATA, KODI_OPEN_DATA), check=True)
+    edit_remote(adb, KODI_ENV, lambda t: t + ('\n' if t and not t.endswith('\n') else '')
+                + 'xbmc.data=%s\n' % KODI_OPEN_DATA)
+    if not locate_kodi(adb) or adb.home == KODI_HOME:
+        raise Stop('This device does not let the PC write to Kodi\'s data, not even in %s.' % KODI_OPEN_DATA)
+    grant_storage(adb)
+    ok('Kodi\'s data folder: %s' % KODI_OPEN_DATA)
+
+
 def step_device(adb):
     if is_vega(adb):
         return vega_device(adb)
@@ -634,6 +694,7 @@ def step_device(adb):
     if info['free_mb'] is not None and info['free_mb'] < NEED_MB:
         raise Stop('The TV has only %d MB free: at least %d MB are needed.\n'
                    'Free up space (uninstall unused apps) and run the installer again.' % (info['free_mb'], NEED_MB))
+    info['data_closed'] = not locate_kodi(adb)
     return info
 
 
@@ -646,6 +707,12 @@ def kodi_version(adb):
 def step_kodi(adb, dev):
     step(5, TOTAL, 'Kodi')
     have = kodi_version(adb)
+    if have and dev['data_closed']:
+        warn('This device does not let the PC read Kodi\'s current data.')
+        say('  Kodi can keep its data in another folder (%s), but there it starts from scratch:' % KODI_OPEN_DATA)
+        say('  its current settings and add-ons stay in the old folder, unused, and cannot be backed up.')
+        if not yes('Continue?', False):
+            raise Stop('Installation cancelled. Nothing has been changed on the TV.')
     if have and vtuple(have) >= KODI_MIN:
         ok('Kodi %s is already installed' % have)
         return False
@@ -677,7 +744,7 @@ def install_kodi(adb, dev):
 
 
 def addons_db(adb):
-    out = adb.sh('ls %s/userdata/Database/ 2>/dev/null' % KODI_HOME)
+    out = adb.sh('ls %s/userdata/Database/ 2>/dev/null' % adb.home)
     dbs = [n for n in out.split() if re.match(r'^Addons\d+\.db$', n)]
     return max(dbs, key=lambda n: int(re.findall(r'\d+', n)[0])) if dbs else None
 
@@ -694,21 +761,25 @@ def start_kodi(adb):
 
 
 def kodi_log(adb):
-    return adb.sh('cat %s/temp/kodi.log 2>/dev/null' % KODI_HOME, timeout=30)
+    return adb.sh('cat %s/temp/kodi.log 2>/dev/null' % adb.home, timeout=30)
 
 
 def step_first_run(adb):
     """Kodi creates its folders and add-on database on its first start."""
+    open_kodi_data(adb)
     if addons_db(adb):
         return
     say('  Starting Kodi once, so it creates its folders…')
-    for perm in ('READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE'):
-        adb.sh('pm grant %s android.permission.%s 2>/dev/null' % (KODI_PKG, perm))
+    grant_storage(adb)
     start_kodi(adb)
     say('  If Kodi asks for a permission on the TV, press "Allow".', 'y')
     t0 = time.time()
     while time.time() - t0 < 300 and not addons_db(adb):
         time.sleep(4)
+        if adb.home == KODI_HOME and home_denied(adb):   # only visible once Kodi has made its folder
+            open_kodi_data(adb)
+            start_kodi(adb)
+            t0 = time.time()
     if not addons_db(adb):
         raise Stop('Kodi did not finish its first start. Open it on the TV, wait for its home screen,\n'
                    'then run this installer again.')
@@ -721,6 +792,9 @@ def step_backup(adb, dev, fresh):
     step(6, TOTAL, 'Backing up Kodi settings')
     if fresh:
         ok('Kodi was just installed: nothing to back up')
+        return None
+    if dev['data_closed']:
+        ok('Kodi starts from scratch in its new folder: nothing to back up')
         return None
     if not yes('Save a copy of the current Kodi settings to this PC? (recommended)'):
         return None
@@ -735,7 +809,7 @@ def make_backup(adb, dev):
     os.makedirs(dest, exist_ok=True)
     tarpath = os.path.join(dest, 'userdata.tar')
     say('  Copying the settings (without thumbnails)…')
-    rc, data = adb.run('exec-out', 'cd %s && tar -cf - --exclude=Thumbnails userdata' % KODI_HOME,
+    rc, data = adb.run('exec-out', 'cd %s && tar -cf - --exclude=Thumbnails userdata' % adb.home,
                        timeout=900, binary=True)
     good = False
     if rc == 0 and len(data) > 10240:
@@ -750,7 +824,7 @@ def make_backup(adb, dev):
         say('  Fast method not available, copying file by file (slower)…')
         if os.path.exists(tarpath):
             os.remove(tarpath)
-        if not adb.pull(KODI_HOME + '/userdata', dest, timeout=1800):
+        if not adb.pull(adb.home + '/userdata', dest, timeout=1800):
             raise Stop('Backup failed. Nothing has been changed on the TV.')
     with open(os.path.join(dest, 'info.json'), 'w') as f:
         json.dump({'device': dev, 'date': datetime.datetime.now().isoformat(), 'kodi': kodi_version(adb)}, f, indent=1)
@@ -760,7 +834,7 @@ def make_backup(adb, dev):
 
 def device_addon_versions(adb):
     out = adb.sh('cd %s/addons 2>/dev/null && for f in */addon.xml; do echo "@@$f"; head -c 1500 "$f"; echo; done'
-                 % KODI_HOME, timeout=60)
+                 % adb.home, timeout=60)
     vers = {}
     for chunk in out.split('@@')[1:]:
         aid = chunk.split('/', 1)[0]
@@ -891,7 +965,7 @@ def enable_in_db(adb, ids):
     db = addons_db(adb)
     if not db:
         raise Stop('Kodi\'s add-on database was not found.')
-    rdir = '%s/userdata/Database' % KODI_HOME
+    rdir = '%s/userdata/Database' % adb.home
     tmp = tempfile.mkdtemp(dir=WORK)
     local = os.path.join(tmp, db)
     if not adb.pull('%s/%s' % (rdir, db), local):
@@ -929,9 +1003,9 @@ def step_install(adb, chosen):
     say('  Copying %d add-ons to the TV:' % len(todo))
     for i, (aid, ver) in enumerate(todo, 1):
         UI.progress((i - 1) / len(todo), '[%d/%d] %s' % (i, len(todo), aid))
-        adb.sh('rm -rf "%s/addons/%s"' % (KODI_HOME, aid))
-        adb.push(os.path.join(stage, aid), '%s/addons/' % KODI_HOME)
-        if not adb.exists('%s/addons/%s/addon.xml' % (KODI_HOME, aid)):
+        adb.sh('rm -rf "%s/addons/%s"' % (adb.home, aid))
+        adb.push(os.path.join(stage, aid), '%s/addons/' % adb.home)
+        if not adb.exists('%s/addons/%s/addon.xml' % (adb.home, aid)):
             UI.progress_done()
             raise Stop('Copying %s failed.' % aid)
         log('pushed %s %s' % (aid, ver))
@@ -940,7 +1014,7 @@ def step_install(adb, chosen):
     ok('Add-ons copied')
 
     # our Stream4Me module, also into an S4Me that was already there
-    chdir = '%s/addons/%s/channels' % (KODI_HOME, S4ME)
+    chdir = '%s/addons/%s/channels' % (adb.home, S4ME)
     adb.push(os.path.join(payload, 'bingie_s4me.py'), chdir + '/bingie_s4me.py')
     adb.push(os.path.join(payload, 'sources.json'), chdir + '/bingie_sources.json')
     adb.sh('rm -f "%s/bingie_sc.py"' % chdir)              # the earlier StreamingCommunity-only module
@@ -950,12 +1024,12 @@ def step_install(adb, chosen):
     cfg = os.path.join(tmp, 'sources.json')
     with open(cfg, 'w') as f:
         json.dump({'sources': chosen}, f)
-    kitdata = '%s/userdata/addon_data/%s' % (KODI_HOME, KIT)
+    kitdata = '%s/userdata/addon_data/%s' % (adb.home, KIT)
     adb.sh('mkdir -p "%s"' % kitdata)
     adb.push(cfg, kitdata + '/sources.json')
 
     # Skin Shortcuts menus, written now so Bingie's first start already uses them
-    ssc = '%s/userdata/addon_data/script.skinshortcuts' % KODI_HOME
+    ssc = '%s/userdata/addon_data/script.skinshortcuts' % adb.home
     adb.sh('mkdir -p "%s"' % ssc)
     for fn, text in sorted(build_menus(stage, payload, chosen).items()):
         path = os.path.join(tmp, fn)
@@ -971,15 +1045,15 @@ def step_install(adb, chosen):
     def gui(text):
         text = set_setting(text, 'addons.unknownsources', 'true')
         return set_setting(text, 'lookandfeel.skin', SKIN) if not had_bingie else text
-    edit_remote(adb, '%s/userdata/guisettings.xml' % KODI_HOME, gui)
+    edit_remote(adb, '%s/userdata/guisettings.xml' % adb.home, gui)
     ok('Unknown sources allowed' + ('' if had_bingie else ', Bingie set as the skin'))
 
     # Stream4Me repository as a File manager source (to reinstall / update S4Me from Kodi)
-    edit_remote(adb, '%s/userdata/sources.xml' % KODI_HOME, lambda t: add_file_source(t, *S4ME_REPO))
+    edit_remote(adb, '%s/userdata/sources.xml' % adb.home, lambda t: add_file_source(t, *S4ME_REPO))
     ok('Source "%s" added (%s)' % S4ME_REPO)
 
     # default Stream4Me settings; never over a configuration the user already has
-    s4d = '%s/userdata/addon_data/%s' % (KODI_HOME, S4ME)
+    s4d = '%s/userdata/addon_data/%s' % (adb.home, S4ME)
     if push_if_missing(adb, os.path.join(TEMPLATES, 's4me_settings.xml'), s4d + '/settings.xml'):
         ok('Stream4Me configured')
     else:
@@ -996,7 +1070,7 @@ def step_install(adb, chosen):
 
 def step_start(adb, kit_version):
     step(8, TOTAL, 'Starting Kodi and checking')
-    adb.sh('rm -f %s/temp/kodi.log' % KODI_HOME)
+    adb.sh('rm -f %s/temp/kodi.log' % adb.home)
     start_kodi(adb)
     say('  Kodi is starting on the TV. Bingie\'s first start can take 1-2 minutes…')
     t0, seen, done = time.time(), set(), False
@@ -1077,6 +1151,9 @@ def restore_backup(adb, src):
     if is_vega(adb):
         raise Stop('On a Fire TV with Vega OS, Kodi\'s settings cannot be reached from the PC, '
                    'so backups cannot be restored there.')
+    if not kodi_version(adb):
+        raise Stop('Kodi is not installed on this TV. Install it first, then restore the backup.')
+    open_kodi_data(adb)
     stop_kodi(adb)
     tmp = tempfile.mkdtemp(dir=WORK)
     tarpath = os.path.join(src, 'userdata.tar')
@@ -1091,10 +1168,10 @@ def restore_backup(adb, src):
         local = os.path.join(src, 'userdata')
     if not os.path.isdir(local):
         raise Stop('The backup does not contain the userdata folder.')
-    db = '%s/userdata/Database' % KODI_HOME
+    db = '%s/userdata/Database' % adb.home
     adb.sh('rm -f %s/Addons*.db-journal' % db)
     say('  Copying the backup to the TV…')
-    adb.push(local, KODI_HOME + '/', timeout=1800)
+    adb.push(local, adb.home + '/', timeout=1800)
     shutil.rmtree(tmp, ignore_errors=True)
     start_kodi(adb)
     ok('Backup restored and Kodi restarted.')

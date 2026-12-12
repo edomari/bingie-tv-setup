@@ -690,16 +690,20 @@ class ReadyPage(Page):
         self.upgrade = tk.BooleanVar(value=True)
         self.backup = tk.BooleanVar(value=True)
         self.confirm = tk.BooleanVar(value=False)
+        self.fresh = tk.BooleanVar(value=False)
         self.cb_upgrade = ttk.Checkbutton(self.opts, variable=self.upgrade, command=self.changed,
                                           text='Update Kodi to %s (its settings and add-ons are kept)' % E.KODI_VERSION)
         self.cb_backup = ttk.Checkbutton(self.opts, variable=self.backup,
                                          text='Save a backup of the current Kodi settings on this PC (recommended)')
         self.cb_confirm = ttk.Checkbutton(self.opts, variable=self.confirm, command=self.changed,
                                           text='Replace the current Kodi settings on the TV with this backup')
+        self.cb_fresh = ttk.Checkbutton(self.opts, variable=self.fresh, command=self.changed,
+                                        text='Start Kodi from scratch: this TV does not let the PC read its current '
+                                             'settings\nand add-ons (they stay on the TV, unused, and cannot be backed up)')
 
     def enter(self):
         dev, kodi, restore = self.st['dev'], self.st['kodi'], self.st['mode'] == 'restore'
-        for w in (self.cb_upgrade, self.cb_backup, self.cb_confirm):
+        for w in (self.cb_upgrade, self.cb_backup, self.cb_confirm, self.cb_fresh):
             w.pack_forget()
         vega = dev.get('vega')
         if vega:
@@ -735,7 +739,9 @@ class ReadyPage(Page):
                       'Also installed: Stream4Me, the Bingie skin and its add-ons.']
             if old:
                 self.cb_upgrade.pack(anchor='w')
-            if kodi:
+            if kodi and dev['data_closed']:
+                self.cb_fresh.pack(anchor='w')
+            elif kodi:
                 self.cb_backup.pack(anchor='w')
         self.text.configure(state='normal')
         self.text.delete('1.0', 'end')
@@ -748,10 +754,13 @@ class ReadyPage(Page):
         if self.st['dev'].get('vega'):
             return True
         kodi = self.st['kodi']
+        if kodi and self.st['dev']['data_closed'] and not self.fresh.get():
+            return False
         return not (kodi and E.vtuple(kodi) < E.KODI_MIN and not self.upgrade.get())
 
     def leave(self, go):
-        self.st['do_backup'] = bool(self.st['kodi']) and self.backup.get() and not self.st['dev'].get('vega')
+        self.st['do_backup'] = bool(self.st['kodi']) and self.backup.get() \
+            and not self.st['dev'].get('vega') and not self.st['dev']['data_closed']
         go()
 
 

@@ -57,6 +57,14 @@ and does the rest (about 10 minutes). The TV and the PC must be on the same netw
 The log is in `data/installer.log` (for the setup programs: `%LOCALAPPDATA%\BingieTV\data` on Windows,
 `~/.local/share/BingieTV/data` on Linux).
 
+### Devices that close Android/data to the PC
+
+Some devices with Android 11 or later (seen on a projector) do not let ADB read or write
+`/sdcard/Android/data`, where Kodi keeps its data. Setup notices it and tells Kodi to use
+`/sdcard/kodi_data` instead, through `/sdcard/xbmc_env.properties`. If Kodi was already
+installed there, it starts from scratch: Setup asks first, and the old data stays where it
+was (delete `xbmc_env.properties` to go back to it). Other devices are not affected.
+
 ### Fire TV sticks with Vega OS
 
 Vega OS sticks (Fire TV Stick 4K Select and later) have no Android and no official Kodi,
