@@ -42,11 +42,18 @@ glibc 2.31 or newer (Debian 11+, Ubuntu 20.04+, Fedora 32+, RHEL/Alma/Rocky 9+, 
 Arch, Mint, …); every release is tested on Fedora, Debian, Ubuntu, openSUSE and Arch.
 On GNOME, if a double-click does not start it, right-click › *Run as a Program*.
 
-**macOS:** download `BingieTV-Installer-<version>.zip` from the Releases page (or the
-repository itself: *Code › Download ZIP* or `git clone`), extract it and double-click
-`Install-Mac.command` (the first time: right-click › *Open*). It needs Python 3, best
-from python.org. It opens the same wizard when Python has tkinter, otherwise it runs
-the same steps in the Terminal.
+**macOS:** download `BingieTV-Setup-<version>-macos-universal.zip` from the Releases page,
+extract it and open `BingieTV Setup.app` (Python built in, nothing else to install; runs on
+Apple Silicon and Intel Macs with macOS 10.13 or newer). The app is not signed by Apple, so
+the first time macOS refuses to open it: right-click › *Open* › *Open*, or on macOS 15 and
+later open it once, then *System Settings › Privacy & Security › Open Anyway*. You can move
+the app to Applications first.
+
+Without the app: download `BingieTV-Installer-<version>.zip` (or the repository itself:
+*Code › Download ZIP* or `git clone`), extract it and double-click `Install-Mac.command`
+(the first time: right-click › *Open*). It needs Python 3, best from python.org. It opens
+the same wizard when Python has a working Tk (python.org does; Apple's own `python3` does
+not on recent macOS), otherwise it runs the same steps in the Terminal.
 
 From a copy of the repository, on any system with Python 3:
 `python3 installer/app/bingie_tv_gui.py` (wizard) or
@@ -55,7 +62,7 @@ From a copy of the repository, on any system with Python 3:
 The wizard explains how to turn on debugging on the TV, finds the TV on the network
 and does the rest (about 10 minutes). The TV and the PC must be on the same network.
 The log is in `data/installer.log` (for the setup programs: `%LOCALAPPDATA%\BingieTV\data` on Windows,
-`~/.local/share/BingieTV/data` on Linux).
+`~/.local/share/BingieTV/data` on Linux, `~/Library/Application Support/BingieTV/data` on macOS).
 
 ### Devices that close Android/data to the PC
 
@@ -90,8 +97,8 @@ contains it.
 | `installer/app/bingie_tv_installer.py` | the installer engine, also usable as a terminal program (Python 3.8+ standard library only) |
 | `installer/app/templates/` | Stream4Me settings applied to a new installation |
 | `installer/build_installer.py` | builds `installer/dist/BingieTV-Installer-<ver>.zip` |
-| `installer/build_app.py` | builds the setup program with Python built in: `BingieTV-Setup-<ver>.exe` on Windows, `BingieTV-Setup-<ver>-linux-x86_64.tar.gz` on Linux (PyInstaller) |
-| `.github/workflows/release.yml` | on every published GitHub Release: builds both downloads and attaches them |
+| `installer/build_app.py` | builds the setup program with Python built in: `BingieTV-Setup-<ver>.exe` on Windows, `BingieTV-Setup-<ver>-linux-x86_64.tar.gz` on Linux, `BingieTV-Setup-<ver>-macos-universal.zip` (`BingieTV Setup.app`) on macOS (PyInstaller) |
+| `.github/workflows/release.yml` | on every published GitHub Release: builds the downloads and attaches them |
 | `installer/build_vega.py` | builds `installer/dist/BingieTV-Kodi-Vega-armv7.vpkg`, Kodi for Vega OS with the kit, Stream4Me and the Stream4Me settings inside (needs the Vega SDK and a Vega build of Kodi; `--upload TAG` attaches it to a release) |
 | `kit/src/service.bingie.s4me/` | Kodi add-on that finishes the setup at start-up and keeps it working after Stream4Me updates |
 | `kit/sources.json` | the channels offered and their rows (each row is a path through the channel's own Stream4Me menus) |
@@ -108,7 +115,7 @@ python3 -I installer/build_installer.py
 ```
 
 Publishing a Release on GitHub runs `.github/workflows/release.yml`, which builds the kit,
-the zip and the Windows exe, checks the exe (`--check`) and attaches the downloads to the
+the zip, the Windows exe, the Linux program and the macOS app, checks each of them (`--check`) and attaches the downloads to the
 release. Locally, the command above builds the kit if it is missing (about 100 MB; the dependencies stay in `kit/cache/`),
 then the package in `installer/dist/`. Kodi, Stream4Me and adb are not included: the
 installer downloads them from their official sources when it runs.

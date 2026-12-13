@@ -10,8 +10,9 @@ fi
 # release package: app/...   git repository: installer/app/...
 APP=app
 [ -f "$APP/bingie_tv_installer.py" ] || APP=installer/app
-# the setup wizard needs tkinter; without it, the same steps run in this terminal
-if python3 -c "import tkinter" 2>/dev/null && [ -z "$BINGIE_CONSOLE" ]; then
+# the setup wizard needs a working Tk (Apple's own python3 has Tk 8.5, which aborts on
+# recent macOS); without one, the same steps run in this terminal
+if [ -z "$BINGIE_CONSOLE" ] && python3 -c "import tkinter; tkinter.Tk().destroy()" >/dev/null 2>&1; then
   exec python3 -I "$APP/bingie_tv_gui.py"
 fi
 exec python3 -I "$APP/bingie_tv_installer.py"

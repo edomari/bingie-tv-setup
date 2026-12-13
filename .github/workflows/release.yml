@@ -1,6 +1,7 @@
 # Builds the downloads and attaches them to a GitHub Release:
 #   BingieTV-Setup-<ver>.exe                      Windows setup wizard (Python built in)
 #   BingieTV-Setup-<ver>-linux-x86_64.tar.gz      Linux setup wizard (Python built in)
+#   BingieTV-Setup-<ver>-macos-universal.zip      macOS setup wizard app (Python built in)
 #   BingieTV-Installer-<ver>.zip                  every system (needs Python 3; wizard or console)
 # Runs when a release is published, or by hand (Actions › Build downloads › Run workflow),
 # in which case the files are kept as workflow artifacts only.
@@ -86,6 +87,38 @@ jobs:
           name: linux
           path: installer/dist/*.tar.gz
 
+  macos:
+    needs: kit
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: kit
+          path: kit/dist
+      # the python.org build is universal2 with its own Tk 8.6, so the app runs on
+      # Apple Silicon and Intel Macs (macOS 10.13+)
+      - name: Install the python.org Python (universal2)
+        run: |
+          curl -fsSLo python.pkg https://www.python.org/ftp/python/3.12.10/python-3.12.10-macos11.pkg
+          sudo installer -pkg python.pkg -target /
+          echo "PY=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3" >> "$GITHUB_ENV"
+      - name: Build the macOS setup app
+        run: |
+          "$PY" -m pip install --upgrade pyinstaller pillow
+          "$PY" installer/build_app.py
+      - name: Check the app finds its bundled files and opens its window
+        run: |
+          mkdir -p check && ditto -x -k installer/dist/*-macos-*.zip check
+          codesign --verify --deep --strict "check/BingieTV Setup.app"
+          lipo -archs "check/BingieTV Setup.app/Contents/MacOS/BingieTV Setup"
+          "check/BingieTV Setup.app/Contents/MacOS/BingieTV Setup" --check
+          grep "check: " "$HOME/Library/Application Support/BingieTV/data/installer.log"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: installer/dist/*-macos-*.zip
+
   linux-distros:
     # Opens the real wizard window (on a virtual display) on each distribution,
     # using only the distribution's own packages plus a virtual display server.
@@ -129,7 +162,7 @@ jobs:
 
   publish:
     if: github.event_name == 'release'
-    needs: [kit, windows, linux, linux-distros]
+    needs: [kit, windows, linux, linux-distros, macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
@@ -138,4 +171,4 @@ jobs:
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" out/package/*.zip out/windows/*.exe out/linux/*.tar.gz --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ github.event.release.tag_name }}" out/package/*.zip out/windows/*.exe out/linux/*.tar.gz out/macos/*.zip --clobber --repo "${{ github.repository }}"

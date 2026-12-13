@@ -29,7 +29,7 @@ wizard (bingie_tv_gui.py, also BingieTV-Setup.exe / the Linux program) or
 import datetime, hashlib, io, json, os, platform, re, shutil, socket, sqlite3  # noqa: E401
 import stat, subprocess, sys, tarfile, tempfile, threading, time, urllib.request, zipfile  # noqa: E401
 
-FROZEN = getattr(sys, 'frozen', False)          # BingieTV-Setup.exe (PyInstaller)
+FROZEN = getattr(sys, 'frozen', False)          # BingieTV-Setup.exe / .app (PyInstaller)
 APP_DIR = getattr(sys, '_MEIPASS', '') if FROZEN else os.path.dirname(os.path.abspath(__file__))
 # Two layouts: the release package (<root>/app/this file, kit zip in app/kit) and
 # the git repository (<repo>/installer/app/this file, kit built from <repo>/kit).
@@ -39,7 +39,9 @@ IN_REPO = IN_REPO and not FROZEN
 if FROZEN:                                      # the program unpacks to a temp folder: keep data per user
     if os.name == 'nt':
         _base = os.environ.get('LOCALAPPDATA') or os.path.expanduser('~')
-    else:                                       # Linux / macOS: the XDG data folder
+    elif sys.platform == 'darwin':              # macOS: ~/Library/Application Support
+        _base = os.path.join(os.path.expanduser('~'), 'Library', 'Application Support')
+    else:                                       # Linux: the XDG data folder
         _base = os.environ.get('XDG_DATA_HOME') or os.path.join(os.path.expanduser('~'), '.local', 'share')
     ROOT = os.path.join(_base, 'BingieTV')
 else:
@@ -1205,7 +1207,10 @@ def vega_package():
     """The Kodi package for Vega OS: next to the installer, in Downloads, or from the latest release."""
     dirs = []
     if FROZEN:
-        dirs.append(os.path.dirname(os.path.abspath(sys.executable)))
+        here = os.path.dirname(os.path.abspath(sys.executable))
+        if sys.platform == 'darwin' and here.endswith('.app/Contents/MacOS'):
+            here = os.path.dirname(os.path.dirname(os.path.dirname(here)))   # the folder holding the .app
+        dirs.append(here)
     if IN_REPO:
         dirs.append(os.path.join(os.path.dirname(APP_DIR), 'dist'))
     dirs += [ROOT, os.path.join(os.path.expanduser('~'), 'Downloads')]
