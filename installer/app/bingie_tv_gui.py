@@ -952,7 +952,7 @@ def check():
         if not os.path.exists(os.path.join(E.TEMPLATES, t)):
             raise SystemExit('missing template %s' % t)
     lines.append('tk=%s' % tk.TkVersion)
-    if WIN or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'):
+    if WIN or sys.platform == 'darwin' or os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY'):
         w = Wizard()                                  # the real window: fonts, styles, pages
         w.update()
         lines.append('window=%dx%d' % (w.winfo_width(), w.winfo_height()))
