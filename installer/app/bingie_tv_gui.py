@@ -74,6 +74,16 @@ class Wizard(tk.Tk):
             style.theme_use('clam')
         for cls in ('Text', 'Listbox', 'Radiobutton', 'Checkbutton', 'Entry'):   # classic tk widgets only:
             self.option_add('*%s.font' % cls, FONT)             # a font option would override ttk styles
+            # the wizard is always light: in macOS dark mode classic tk widgets would otherwise
+            # take the system's white text (invisible on the white pages) or a dark background
+            self.option_add('*%s.foreground' % cls, 'black')
+            self.option_add('*%s.background' % cls, 'white')
+        for opt in ('*Radiobutton.activeForeground', '*Checkbutton.activeForeground',
+                    '*Text.insertBackground', '*Entry.insertBackground'):
+            self.option_add(opt, 'black')
+        for opt in ('*Radiobutton.selectColor', '*Checkbutton.selectColor', '*Radiobutton.activeBackground',
+                    '*Checkbutton.activeBackground'):
+            self.option_add(opt, 'white')
         style.configure('.', font=FONT)
         style.configure('Treeview.Heading', font=BOLD)
         style.configure('TLabel', font=FONT)
