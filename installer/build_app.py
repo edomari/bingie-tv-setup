@@ -155,7 +155,10 @@ def set_bundle_version(app, ver):
         info = plistlib.load(f)
     info.update({'CFBundleShortVersionString': ver, 'CFBundleVersion': ver,
                  'CFBundleDisplayName': 'BingieTV Setup', 'LSMinimumSystemVersion': '10.13',
-                 'NSHighResolutionCapable': True})
+                 'NSHighResolutionCapable': True,
+                 # shown by macOS 15+ when Setup looks for the TV on the local network
+                 'NSLocalNetworkUsageDescription': 'Bingie TV Setup looks for your TV on the local '
+                                                   'network to install Kodi and Bingie on it.'})
     with open(plist, 'wb') as f:
         plistlib.dump(info, f)
 
