@@ -1,4 +1,5 @@
 <settings version="2">
+    <setting id="show_once">true</setting>
     <setting id="addon_update_enabled">true</setting>
     <setting id="addon_update_message">true</setting>
     <setting id="addon_update_timer">1</setting>
