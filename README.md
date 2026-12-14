@@ -1,19 +1,43 @@
-# Bingie + Stream4Me for Android TVs
+<div align="center">
 
-A guided installer that runs on a PC (Windows, macOS, Linux) and sets up Kodi on an
-Android TV, Google TV or Fire TV. The only thing done on the TV itself is turning on
-debugging. The installer:
+# Bingie TV Setup
 
-1. installs **Kodi 21** if it is missing (official APK, checked with SHA-256);
-2. adds the **Stream4Me** file source (`https://stream4me.github.io/repo/`) and installs
-   Stream4Me, already configured;
-3. installs the **Bingie** skin with all its dependencies and builds it around the
-   Stream4Me channels the user picks, in the order picked:
-   - rows on Home and in the Movies and TV Shows hubs;
-   - "Continue watching";
-   - an entry per channel in the side menu;
-   - a results row per channel in search;
-   - episode lists with thumbnails and titles (TMDb).
+**Bingie + Stream4Me on your Android TV, Google TV or Fire TV, set up from your computer.**
+
+[![Latest release](https://img.shields.io/github/v/release/edomari/bingie-tv-setup?label=download&color=96101f)](https://github.com/edomari/bingie-tv-setup/releases/latest)
+![Windows](https://img.shields.io/badge/Windows-0078D6?logo=windows&logoColor=white)
+![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white)
+![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)
+![Kodi 21](https://img.shields.io/badge/Kodi-21%20Omega-17B2E7?logo=kodi&logoColor=white)
+
+<img src="docs/screenshots/tv-home.jpg" alt="Bingie Home on the TV, with rows from RaiPlay" width="820">
+
+</div>
+
+A guided installer that runs on your computer and does everything over the network: the
+only thing done on the TV itself is turning on debugging. In about 10 minutes the TV has:
+
+- **Kodi 21** (installed if missing: official APK, checked with SHA-256);
+- **Stream4Me**, with its file source (`https://stream4me.github.io/repo/`), already configured;
+- the **Bingie** skin with all its dependencies, built around the channels you pick, in the order you pick:
+  - rows on Home and in the Movies and TV Shows hubs;
+  - "Continue watching";
+  - an entry per channel in the side menu;
+  - a results row per channel in search;
+  - episode lists with thumbnails and titles (TMDb).
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/tv-rows.jpg" alt="Rows from Mediaset Infinity on Bingie's Home"></td>
+    <td><img src="docs/screenshots/tv-menu.jpg" alt="Bingie side menu with one entry per channel"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>A row per channel on Home</sub></td>
+    <td align="center"><sub>An entry per channel in the side menu</sub></td>
+  </tr>
+</table>
+
+## Channels
 
 | Channel | Rows |
 |---|---|
@@ -23,46 +47,71 @@ debugging. The installer:
 | Pluto TV | On demand |
 | Discovery+ | Programmes |
 
-RaiPlay, Mediaset Infinity and La7 are chosen by default. Running the installer again
-changes the channels.
+RaiPlay, Mediaset Infinity and La7 are chosen by default. Run the installer again to
+change the channels. Before changing Kodi it saves a backup of the settings to the
+computer, and it can restore it.
 
-Before changing Kodi it saves a backup of the settings to the PC, and it can restore it.
+## Download
 
-## Usage
+Get the file for your system from the [latest release](https://github.com/edomari/bingie-tv-setup/releases/latest).
+Every download has Python built in: nothing else to install.
 
-**Windows:** download `BingieTV-Setup-<version>.exe` from the Releases page and run it.
-It is a classic setup wizard (Back / Next / Cancel) with Python built in. Windows may
-show "Windows protected your PC" because the program is not signed: click *More info ›
-Run anyway*.
+| System | File | How to start it |
+|---|---|---|
+| **Windows** | `BingieTV-Setup-<version>.exe` | Run it. If Windows shows "Windows protected your PC" (the program is not signed): *More info › Run anyway*. |
+| **macOS** (Apple Silicon and Intel, 10.13+) | `BingieTV-Setup-<version>-macos-universal.zip` | Extract it and open `BingieTV Setup.app` (you can move it to Applications first). It is not signed by Apple: the first time, right-click › *Open* › *Open*, or on macOS 15 and later open it once, then *System Settings › Privacy & Security › Open Anyway*. |
+| **Linux** (x86-64, glibc 2.31+) | `BingieTV-Setup-<version>-linux-x86_64.tar.gz` | Extract it and double-click `BingieTV-Setup-<version>` (or run `./BingieTV-Setup-<version>`). On GNOME, if a double-click does not start it: right-click › *Run as a Program*. |
 
-**Linux:** download `BingieTV-Setup-<version>-linux-x86_64.tar.gz`, extract it and run
-`BingieTV-Setup-<version>` (double-click it, or `./BingieTV-Setup-<version>` in a terminal).
-It is the same wizard with Python built in. It runs on any x86-64 distribution with
-glibc 2.31 or newer (Debian 11+, Ubuntu 20.04+, Fedora 32+, RHEL/Alma/Rocky 9+, openSUSE,
-Arch, Mint, …); every release is tested on Fedora, Debian, Ubuntu, openSUSE and Arch.
-On GNOME, if a double-click does not start it, right-click › *Run as a Program*.
+The Linux program runs on Debian 11+, Ubuntu 20.04+, Fedora 32+, RHEL/Alma/Rocky 9+,
+openSUSE, Arch, Mint, …; every release is tested on Fedora, Debian, Ubuntu, openSUSE and Arch.
 
-**macOS:** download `BingieTV-Setup-<version>-macos-universal.zip` from the Releases page,
-extract it and open `BingieTV Setup.app` (Python built in, nothing else to install; runs on
-Apple Silicon and Intel Macs with macOS 10.13 or newer). The app is not signed by Apple, so
-the first time macOS refuses to open it: right-click › *Open* › *Open*, or on macOS 15 and
-later open it once, then *System Settings › Privacy & Security › Open Anyway*. You can move
-the app to Applications first.
+<details>
+<summary><b>Other ways to run it</b> (macOS without the app, or from the repository)</summary>
 
-Without the app: download `BingieTV-Installer-<version>.zip` (or the repository itself:
-*Code › Download ZIP* or `git clone`), extract it and double-click `Install-Mac.command`
-(the first time: right-click › *Open*). It needs Python 3, best from python.org. It opens
-the same wizard when Python has a working Tk (python.org does; Apple's own `python3` does
-not on recent macOS), otherwise it runs the same steps in the Terminal.
+<br>
 
-From a copy of the repository, on any system with Python 3:
+**macOS without the app:** download `BingieTV-Installer-<version>.zip` (or the repository
+itself: *Code › Download ZIP* or `git clone`), extract it and double-click
+`Install-Mac.command` (the first time: right-click › *Open*). It needs Python 3, best from
+python.org. It opens the same wizard when Python has a working Tk (python.org does; Apple's
+own `python3` does not on recent macOS), otherwise it runs the same steps in the Terminal.
+
+**From a copy of the repository**, on any system with Python 3:
 `python3 installer/app/bingie_tv_gui.py` (wizard) or
-`python3 installer/app/bingie_tv_installer.py` (terminal).
+`python3 installer/app/bingie_tv_installer.py` (terminal). The first time it prepares the
+Bingie kit itself (it downloads about 100 MB, a few extra minutes); the release downloads
+already contain it.
 
-The wizard explains how to turn on debugging on the TV, finds the TV on the network
-and does the rest (about 10 minutes). The TV and the PC must be on the same network.
-The log is in `data/installer.log` (for the setup programs: `%LOCALAPPDATA%\BingieTV\data` on Windows,
-`~/.local/share/BingieTV/data` on Linux, `~/Library/Application Support/BingieTV/data` on macOS).
+</details>
+
+## How it works
+
+1. **Turn on debugging on the TV.** The wizard shows the steps for your TV (Developer
+   options › *USB debugging*, and *Network debugging* where there is one).
+2. **Pick the channels** and their order.
+3. **Choose your TV.** The wizard finds it on the network (the TV and the computer must be
+   on the same network) or takes its IP address. The first time, accept the
+   "Allow debugging?" prompt on the TV.
+4. **Install.** Everything else is automatic, about 10 minutes.
+5. **On the TV**, the first time Bingie opens: *Set recommended options*, then
+   *Get started with Bingie*.
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/wizard-welcome.png" alt="Setup wizard: welcome page"></td>
+    <td><img src="docs/screenshots/wizard-channels.png" alt="Setup wizard: choose the channels"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/wizard-installing.png" alt="Setup wizard: installing"></td>
+    <td><img src="docs/screenshots/wizard-finish.png" alt="Setup wizard: finished"></td>
+  </tr>
+</table>
+
+The log is in `data/installer.log`; for the downloads above it is in
+`%LOCALAPPDATA%\BingieTV\data` on Windows, `~/Library/Application Support/BingieTV/data`
+on macOS and `~/.local/share/BingieTV/data` on Linux.
+
+## Special devices
 
 ### Devices that close Android/data to the PC
 
@@ -84,11 +133,9 @@ latest release (which only works while the repository is public). The stick need
 developer mode and ADB debugging, like other Fire TVs. Backups are not possible on Vega
 OS: the PC cannot read Kodi's settings there.
 
-Started from the repository, the installer prepares the Bingie kit itself the first
-time (it downloads about 100 MB, a few extra minutes); the release package already
-contains it.
+## For developers
 
-## Layout
+### Layout
 
 | Path | Contents |
 |---|---|
@@ -106,9 +153,10 @@ contains it.
 | `kit/src/service.bingie.s4me/resources/lib/bingie_menus.py` | builds Bingie's Skin Shortcuts menus for the chosen channels (used by the service and the installer) |
 | `kit/build_kit.py` | downloads Bingie and its dependencies (md5-checked) and builds `kit/dist/service.bingie.s4me-<ver>.zip` |
 | `vega/` | the source of the Kodi port for Vega OS (a patch on Kodi plus its new files) and its toolchain scripts; see `vega/README.md` |
+| `docs/screenshots/` | the pictures in this README |
 | `tools/` | development tools: `service.adb.bridge` + `kcmd.sh` run Kodi commands over adb |
 
-## Build
+### Build
 
 ```
 python3 -I installer/build_installer.py
