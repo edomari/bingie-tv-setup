@@ -2,7 +2,7 @@
 
 # Bingie TV Setup
 
-**Bingie + Stream4Me on your Android TV, Google TV or Fire TV, set up from your computer.**
+**Bingie + Stream4Me on your Android TV, Google TV or Fire TV, set up from your computer, or in Kodi on the computer itself.**
 
 [![Latest release](https://img.shields.io/github/v/release/edomari/bingie-tv-setup?label=download&color=96101f)](https://github.com/edomari/bingie-tv-setup/releases/latest)
 ![Windows](https://img.shields.io/badge/Windows-0078D6?logo=windows&logoColor=white)
@@ -83,6 +83,21 @@ Bingie kit itself (it downloads about 100 MB, a few extra minutes); the release 
 already contain it.
 
 </details>
+
+## Kodi on this computer
+
+Setup can also put Bingie in Kodi on the computer it runs on: choose *Install or update
+Bingie in Kodi on this computer* on the first page (option 3 in the console version).
+
+- **macOS and Windows:** if Kodi 21 is missing or too old, Setup downloads the official
+  one from kodi.tv and installs it (on Windows it asks for permission to install).
+- **Linux:** install Kodi 21 first, for example `flatpak install flathub tv.kodi.Kodi`
+  or your distribution's package if it is version 21 or newer; Setup finds both.
+- If Kodi is open, Setup closes it, saves a backup of its settings (if you want), copies
+  Bingie, Stream4Me and the chosen channels, then starts Kodi again.
+
+Kodi's settings stay in its usual folder: `~/Library/Application Support/Kodi` on macOS,
+`%APPDATA%\Kodi` on Windows (the Microsoft Store version is found too), `~/.kodi` on Linux.
 
 ## How it works
 

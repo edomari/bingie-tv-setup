@@ -133,6 +133,8 @@ class Wizard(tk.Tk):
         self.state['mode'] = mode
         if mode == 'install':
             names = [WelcomePage, NoticePage, ChannelsPage, TvPage, ConnectPage, ReadyPage, WorkPage, FinishPage]
+        elif mode == 'here':
+            names = [WelcomePage, NoticePage, ChannelsPage, ReadyPage, WorkPage, FinishPage]
         else:
             names = [WelcomePage, BackupsPage, ConnectPage, ReadyPage, WorkPage, FinishPage]
         old = {type(p): p for p in self.pages}
@@ -316,19 +318,21 @@ class WelcomePage(Page):
     def build(self):
         f = self.inner
         ttk.Label(f, text='Welcome to the Bingie TV\nSetup Wizard', style='Big.TLabel', justify='left').pack(anchor='w')
-        wrap_label(f, 'This will set up your Android TV, Google TV or Fire TV from this PC:\n\n'
+        wrap_label(f, 'This will set up your Android TV, Google TV or Fire TV from this PC,\n'
+                      'or Kodi on this computer:\n\n'
                       '  •  Kodi 21, if it is not installed yet\n'
                       '  •  Stream4Me, with the channels you choose (RaiPlay,\n'
                       '      Mediaset Infinity, La7, …)\n'
                       '  •  the Bingie skin: rows on the Home screen, a menu entry\n'
                       '      and search results for each channel, "Continue watching"\n\n'
-                      'Keep the TV remote at hand. It takes about 10 minutes.',
+                      'For a TV, keep its remote at hand. It takes about 10 minutes.',
                    style='Body.TLabel', width=W - BANNER_W - 40).pack(anchor='w', pady=(14, 12))
         self.mode = tk.StringVar(value='install')
         rb = ttk.Frame(f, style='White.TFrame')
         rb.pack(anchor='w')
         for val, text in (('install', 'Install or update Bingie on my TV'),
-                          ('restore', 'Restore a backup of my Kodi settings')):
+                          ('here', 'Install or update Bingie in Kodi on this computer'),
+                          ('restore', 'Restore a backup of my Kodi settings on my TV')):
             tk.Radiobutton(rb, text=text, variable=self.mode, value=val, bg='white', activebackground='white',
                            anchor='w', highlightthickness=0).pack(anchor='w')
         self.status = ttk.Label(f, text='', style='Body.TLabel', foreground='#555')
@@ -352,6 +356,16 @@ class WelcomePage(Page):
         self.status.configure(text='Preparing…')
 
         def prepare():
+            if mode == 'here':
+                if self.st['presets'] is None:
+                    E.kit_zip()
+                    self.st['presets'] = E.kit_presets()
+                local = E.LocalKodi()
+                self.st['local'] = local
+                self.st['kodi'] = local.version() if local.kind and local.kind != 'winstore' else \
+                    ('store' if local.kind == 'winstore' else None)
+                self.st['dev'] = {'here': True, 'data_closed': False, 'model': 'computer'}
+                return True
             if self.st['adb'] is None:
                 adb = E.Adb(E.find_adb())
                 rc, out = adb.run('version', serial=False)
@@ -715,6 +729,9 @@ class ReadyPage(Page):
         dev, kodi, restore = self.st['dev'], self.st['kodi'], self.st['mode'] == 'restore'
         for w in (self.cb_upgrade, self.cb_backup, self.cb_confirm, self.cb_fresh):
             w.pack_forget()
+        if dev.get('here'):
+            self.enter_here()
+            return
         vega = dev.get('vega')
         if vega:
             lines = ['TV:', '      Amazon Fire TV with Vega OS, CPU %s' % dev['abi']]
@@ -758,9 +775,42 @@ class ReadyPage(Page):
         self.text.insert('1.0', '\n'.join(lines))
         self.text.configure(state='disabled')
 
+    def enter_here(self):
+        kodi = self.st['kodi']
+        self.next_label = 'Install'
+        self.set_header('Ready to install', 'Setup is ready to set up Bingie in Kodi on this computer.')
+        names = [self.st['presets']['sources'][s]['name'] for s in self.st['chosen']]
+        if kodi == 'store':
+            have = 'Kodi from the Microsoft Store is installed'
+        elif kodi:
+            have = 'Kodi %s is installed' % kodi + (' (too old)' if E.vtuple(kodi) < E.KODI_MIN else '')
+        elif E.here_can_install_kodi():
+            have = 'Kodi %s will be downloaded from kodi.tv and installed' % E.KODI_VERSION
+        else:
+            have = ('Kodi is not installed. Install Kodi 21 first (for example:\n'
+                    '      flatpak install flathub tv.kodi.Kodi), then run Setup again.')
+        lines = ['Computer:', '      this one', '', 'Kodi:', '      ' + have,
+                 '', 'Channels, in this order:', '      ' + ', '.join(names), '',
+                 'Also installed: Stream4Me, the Bingie skin and its add-ons.',
+                 'If Kodi is open, Setup closes it first.']
+        if kodi and kodi != 'store' and E.vtuple(kodi) < E.KODI_MIN:
+            self.cb_upgrade.pack(anchor='w')
+        if kodi:
+            self.cb_backup.pack(anchor='w')
+        self.text.configure(state='normal')
+        self.text.delete('1.0', 'end')
+        self.text.insert('1.0', '\n'.join(lines))
+        self.text.configure(state='disabled')
+
     def can_next(self):
         if self.st['mode'] == 'restore':
             return self.confirm.get()
+        if self.st['dev'].get('here'):
+            kodi = self.st['kodi']
+            if not kodi:
+                return E.here_can_install_kodi()
+            return kodi == 'store' or E.vtuple(kodi) >= E.KODI_MIN or \
+                (self.upgrade.get() and E.here_can_install_kodi())
         if self.st['dev'].get('vega'):
             return True
         kodi = self.st['kodi']
@@ -771,6 +821,7 @@ class ReadyPage(Page):
     def leave(self, go):
         self.st['do_backup'] = bool(self.st['kodi']) and self.backup.get() \
             and not self.st['dev'].get('vega') and not self.st['dev']['data_closed']
+        self.st['do_upgrade'] = self.upgrade.get()
         go()
 
 
@@ -801,6 +852,8 @@ class WorkPage(Page):
         restore = self.st['mode'] == 'restore'
         if restore:
             self.set_header('Restoring', 'Please wait while Setup puts the backup back on your TV.')
+        elif self.st['mode'] == 'here':
+            self.set_header('Installing', 'Please wait while Setup sets up Kodi on this computer.')
         self.wiz.run(self.work_restore if restore else self.work_install, self.done, self.failed)
 
     # engine events
@@ -811,7 +864,8 @@ class WorkPage(Page):
         self.logbox.insert('end', msg + '\n')
         self.logbox.see('end')
         if col == 'y':
-            self.attn.configure(text='Look at your TV: ' + msg.lstrip('➜ ').strip())
+            where = 'Look at your screen: ' if self.st['mode'] == 'here' else 'Look at your TV: '
+            self.attn.configure(text=where + msg.lstrip('➜ ').strip())
             self.attn.pack(fill='x', pady=(0, 8), before=self.logbox)
         elif msg.startswith('✔'):
             self.attn.pack_forget()
@@ -846,6 +900,8 @@ class WorkPage(Page):
     # the work (worker thread)
     def work_install(self):
         adb, dev, st = self.st['adb'], self.st['dev'], self.st
+        if dev.get('here'):
+            return self.work_here()
         if dev.get('vega'):
             self.mark(0, 3, 'Installing Kodi with Bingie and Stream4Me')
             E.vega_install(adb, st['chosen'])
@@ -870,6 +926,29 @@ class WorkPage(Page):
         kit = E.step_install(adb, st['chosen'])
         self.mark(5, plan, 'Starting Kodi and checking')
         ok = E.step_start(adb, kit)
+        self.wiz.q.put(('total', 100))
+        return ok
+
+    def work_here(self):
+        st, local = self.st, self.st['local']
+        plan = 6
+        self.mark(0, plan, 'Checking Kodi')
+        kodi = st['kodi']
+        fresh = False
+        if not kodi or (kodi != 'store' and E.vtuple(kodi) < E.KODI_MIN):
+            self.mark(0, plan, 'Installing Kodi')
+            E.install_kodi_local(local)
+            fresh = not kodi
+        local.stop()
+        self.mark(1, plan, 'Starting Kodi for the first time')
+        E.local_first_run(local)
+        if st.get('do_backup') and not fresh:
+            self.mark(2, plan, 'Saving a backup of the Kodi settings')
+            st['backup'] = E.local_backup(local)
+        self.mark(3, plan, 'Installing Stream4Me and Bingie')
+        kit = E.step_install(local, st['chosen'])
+        self.mark(5, plan, 'Starting Kodi and checking')
+        ok = E.step_start(local, kit)
         self.wiz.q.put(('total', 100))
         return ok
 
@@ -922,14 +1001,17 @@ class FinishPage(Page):
         if st.get('channels_received') is False:
             names = 'the channels Kodi already had (the default ones on a first install)'
         self.head.configure(text='Completing the Bingie TV\nSetup Wizard' if res == 'ok' else 'Almost done')
-        text = ('Bingie is installed on your TV.\n\n' if res == 'ok' else
+        here = st['mode'] == 'here'
+        where = 'in Kodi on this computer' if here else 'on your TV'
+        text = ('Bingie is installed %s.\n\n' % where if res == 'ok' else
                 'Everything was copied, but Kodi did not confirm the end of the setup. '
-                'Usually closing and opening Kodi on the TV is enough.\n\n')
+                'Usually closing and opening Kodi%s is enough.\n\n' % ('' if here else ' on the TV'))
         text += ('The first time Bingie opens, it shows a short wizard: choose "Set recommended options", '
                  'then "Get started with Bingie".\n\n'
                  'Home has rows from %s. "Continue watching" appears after the first movie or episode.\n\n'
-                 'To change the channels, run Setup again. For safety you can now turn '
-                 '"USB debugging" off on the TV.' % names)
+                 'To change the channels, run Setup again.' % names)
+        if not here:
+            text += ' For safety you can now turn "USB debugging" off on the TV.'
         if st.get('backup'):
             text += '\n\nBackup of the old settings: ' + os.path.basename(st['backup'])
         self.body.configure(text=text)
