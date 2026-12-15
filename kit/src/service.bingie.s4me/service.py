@@ -418,6 +418,24 @@ def install_iptv():
             return False
         monitor.waitForAbort(1)
     monitor.waitForAbort(3)
+    # Kodi for Windows and macOS ships it, switched off: turn it on (with the player it needs)
+    try:
+        rpc('Addons.GetAddonDetails', addonid=IPTV, properties=['enabled'])
+        bundled = True
+    except Exception:
+        bundled = False
+    if bundled:
+        for aid in ('inputstream.ffmpegdirect', IPTV):
+            try:
+                rpc('Addons.SetAddonEnabled', addonid=aid, enabled=True)
+            except Exception as e:
+                log('enable %s: %s' % (aid, e))
+        for _ in range(20):
+            if xbmc.getCondVisibility('System.HasAddon(%s)' % IPTV):
+                log('%s enabled' % IPTV)
+                notify('Live TV ready: the channels appear in a few minutes', 8000)
+                return True
+            monitor.waitForAbort(1)
     log('installing %s' % IPTV)
     xbmc.executebuiltin('InstallAddon(%s)' % IPTV)
     asked = False
