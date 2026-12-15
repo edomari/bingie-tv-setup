@@ -8,7 +8,10 @@ On each Kodi start:
   * every start (then exits): keep channels/bingie_s4me.py and
     bingie_sources.json in Stream4Me up to date (an S4Me reinstall would drop
     them; bingie_s4me itself re-applies its small patches), and rewrite the
-    menus when the chosen sources change.
+    menus when the chosen sources change;
+  * live TV sources chosen: write one IPTV Simple Client instance per
+    playlist, then install pvr.iptvsimple from Kodi's official repository
+    (once, when the home screen is up).
 
 The chosen sources are in the add-on's profile folder, sources.json:
     {"sources": ["raiplay", "mediasetplay", ...]}   (written by the PC installer)
@@ -43,6 +46,8 @@ SKIN = 'skin.bingie'
 # the bundled one (Kodi 22+'s official repo has Skin Shortcuts 3; Bingie is built for Skin Shortcuts 2)
 HOLD = {'script.skinshortcuts': 3}
 monitor = xbmc.Monitor()
+IPTV = 'pvr.iptvsimple'
+IPTV_DATA = xbmcvfs.translatePath('special://profile/addon_data/%s/' % IPTV)
 
 
 def log(msg, level=xbmc.LOGINFO):
@@ -364,6 +369,89 @@ def drop_menu_hash():
         pass
 
 
+# ----------------------------------------------------------------- live TV
+
+def live_sources():
+    presets, chosen = chosen_sources()
+    return [(s, presets['sources'][s]) for s in chosen if presets['sources'][s].get('live')]
+
+
+def instance_xml(n, name, url):
+    """IPTV Simple Client settings for one playlist (Kodi 20+ add-on instances)."""
+    from xml.sax.saxutils import escape
+    values = [
+        ('kodi_addon_instance_name', name),
+        ('kodi_addon_instance_enabled', 'true'),
+        ('m3uPathType', '1'),                  # remote playlist
+        ('m3uUrl', url),
+        ('m3uCache', 'true'),
+        ('m3uRefreshMode', '2'),               # reload once a day...
+        ('m3uRefreshHour', '4'),               # ...at 4 in the morning
+        ('startNum', str(1 + 1000 * (n - 1))),  # each playlist its own channel numbers
+    ]
+    return '<settings version="2">\n%s</settings>\n' % ''.join(
+        '    <setting id="%s">%s</setting>\n' % (k, escape(v)) for k, v in values)
+
+
+def write_live(state, live):
+    """One instance-settings-N.xml per live source; those we wrote before and no longer need go."""
+    os.makedirs(IPTV_DATA, exist_ok=True)
+    for n, (sid, src) in enumerate(live, 1):
+        with open(os.path.join(IPTV_DATA, 'instance-settings-%d.xml' % n), 'w', encoding='utf-8') as f:
+            f.write(instance_xml(n, src['name'].split(': ', 1)[-1], src['live']['m3u']))
+    for n in range(len(live) + 1, len(state.get('live', [])) + 1):
+        try:
+            os.remove(os.path.join(IPTV_DATA, 'instance-settings-%d.xml' % n))
+        except OSError:
+            pass
+    state['live'] = [sid for sid, _ in live]
+    log('live TV playlists: %s' % (', '.join(state['live']) or 'none'))
+
+
+def install_iptv():
+    """Install IPTV Simple Client from Kodi's repository, answering its "install?" question."""
+    if xbmc.getCondVisibility('System.HasAddon(%s)' % IPTV):
+        return True
+    deadline = time.time() + 600               # Bingie's first-run screens may hide home for a while
+    while not monitor.abortRequested() and not xbmc.getCondVisibility('Window.IsActive(home)'):
+        if time.time() > deadline:
+            return False
+        monitor.waitForAbort(1)
+    monitor.waitForAbort(3)
+    log('installing %s' % IPTV)
+    xbmc.executebuiltin('InstallAddon(%s)' % IPTV)
+    asked = False
+    deadline = time.time() + 30
+    while time.time() < deadline and not monitor.abortRequested():
+        if xbmc.getCondVisibility('Window.IsActive(yesnodialog)'):
+            xbmc.sleep(300)
+            xbmc.executebuiltin('SendClick(yesnodialog,11)')
+            asked = True
+            break
+        xbmc.sleep(100)
+    if not asked and not xbmc.getCondVisibility('System.HasAddon(%s)' % IPTV):
+        log('%s is not in the repositories of this Kodi' % IPTV, xbmc.LOGWARNING)
+        return False
+    deadline = time.time() + 300               # download with its inputstream dependency
+    while time.time() < deadline and not monitor.abortRequested():
+        if xbmc.getCondVisibility('System.HasAddon(%s)' % IPTV):
+            log('%s installed' % IPTV)
+            notify('Live TV ready: the channels appear in a few minutes', 8000)
+            return True
+        monitor.waitForAbort(2)
+    log('%s not installed' % IPTV, xbmc.LOGWARNING)
+    return False
+
+
+def setup_live(state):
+    live = live_sources()
+    if [sid for sid, _ in live] != state.get('live', []):
+        write_live(state, live)
+        save_state(state)
+    if live and not install_iptv():
+        notify('Live TV: install "PVR IPTV Simple Client" from Kodi\'s add-ons', 10000)
+
+
 # -------------------------------------------------------------------- skin
 
 def switch_skin():
@@ -445,6 +533,8 @@ def setup():
             notify('Bingie ready: rows, search and "Continue watching"', 8000)
         else:
             notify('Select Bingie in Settings > Interface > Skin', 10000)
+
+    setup_live(state)
 
 
 if __name__ == '__main__':

@@ -46,8 +46,15 @@ only thing done on the TV itself is turning on debugging. In about 10 minutes th
 | La7 | TV programmes, Movies |
 | Pluto TV | On demand |
 | Discovery+ | Programmes |
+| Live TV: Italy, United Kingdom, United States, France, Germany, Spain | A "Live TV" row and menu entry |
 
-RaiPlay, Mediaset Infinity and La7 are chosen by default. Run the installer again to
+The live channels are the free ones collected by [iptv-org](https://github.com/iptv-org/iptv)
+(Rai, Nove, Real Time, Mediaset and local channels for Italy). They play through Kodi's
+IPTV Simple Client, which the setup installs from Kodi's official repository the first time,
+and Kodi reloads the list every day. Channels marked as geo-blocked work only from their
+own country.
+
+RaiPlay, Mediaset Infinity, La7 and Live TV: Italy are chosen by default. Run the installer again to
 change the channels. Before changing Kodi it saves a backup of the settings to the
 computer, and it can restore it.
 

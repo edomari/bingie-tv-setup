@@ -400,6 +400,13 @@ def kit_presets():
         return json.loads(z.read('%s/resources/payload/sources.json' % KIT).decode('utf-8'))
 
 
+def source_summary(src):
+    """What a source adds to Bingie, for the list of channels to pick."""
+    if src.get('live'):
+        return 'Free live channels (iptv-org), list updated every day'
+    return ', '.join(r['label'] for r in src['rows'])
+
+
 def source_names(payload, chosen):
     with open(os.path.join(payload, 'sources.json')) as f:
         srcs = json.load(f)['sources']
@@ -431,8 +438,7 @@ def step_sources():
     say('The first channel you pick gets the first rows on the Home screen.')
     print()
     for i, s in enumerate(ids, 1):
-        rows = ', '.join(r['label'] for r in srcs[s]['rows'])
-        say('  %d) %-20s %s' % (i, srcs[s]['name'], rows))
+        say('  %d) %-24s %s' % (i, srcs[s]['name'], source_summary(srcs[s])))
     print()
     hint = ','.join(str(ids.index(s) + 1) for s in default)
     while True:
