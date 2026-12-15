@@ -312,6 +312,20 @@ def chosen_sources():
     return presets, [s for s in chosen if s in presets['sources']]
 
 
+def light_mode():
+    """True when the installer set this TV up for little memory (fewer home rows)."""
+    try:
+        with open(CONFIG) as f:
+            return bool(json.load(f).get('light'))
+    except Exception:
+        return False
+
+
+def menus_outdated(state):
+    """The installer changed the sources or the light mode since the menus were written."""
+    return state.get('sources') != chosen_sources()[1] or bool(state.get('light')) != light_mode()
+
+
 def write_menus(state, force=False):
     """Write the Skin Shortcuts files for the chosen sources. Unless force (the
     sources changed), never overwrite a file the user has changed since we last
@@ -323,7 +337,8 @@ def write_menus(state, force=False):
     os.makedirs(SSC_DIR, exist_ok=True)
     written = state.get('menus', {})
     changed = False
-    for fn, text in sorted(bingie_menus.menus(presets, chosen).items()):
+    light = light_mode()
+    for fn, text in sorted(bingie_menus.menus(presets, chosen, light).items()):
         dst = os.path.join(SSC_DIR, fn)
         cur = md5(dst)
         if not force and cur is not None and cur != written.get(fn) and fn in written:
@@ -335,6 +350,7 @@ def write_menus(state, force=False):
             changed = True
         written[fn] = md5(dst)
     state['sources'] = chosen
+    state['light'] = light
     state['menus'] = written
     if changed:
         drop_menu_hash()
@@ -398,15 +414,15 @@ def setup():
         configure_s4me()
         # a HOLD add-on put back: its newer version may have changed the menu files
         held = any(a in HOLD for a in extracted)
-        write_menus(state, force=held or state.get('sources') != chosen_sources()[1])
+        write_menus(state, force=held or menus_outdated(state))
         if held:
             drop_menu_hash()
         state['kit'] = kit
         state['installed'] = extracted
         save_state(state)
         log('setup %s done (%d add-ons installed)' % (kit, len(extracted)))
-    elif state.get('sources') != chosen_sources()[1]:
-        write_menus(state, force=True)                 # the installer changed the sources
+    elif menus_outdated(state):
+        write_menus(state, force=True)                 # the installer changed the sources or light mode
         save_state(state)
         log('menus rewritten for sources %s' % ', '.join(state['sources']))
     if state.get('kit') == kit:

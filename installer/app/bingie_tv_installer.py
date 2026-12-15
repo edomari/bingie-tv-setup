@@ -406,7 +406,7 @@ def source_names(payload, chosen):
     return [srcs[s]['name'] for s in chosen if s in srcs]
 
 
-def build_menus(stage, payload, chosen):
+def build_menus(stage, payload, chosen, light=False):
     """Bingie's menu files, made by the kit's own generator (same as the service on the TV)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location(
@@ -415,7 +415,10 @@ def build_menus(stage, payload, chosen):
     spec.loader.exec_module(mod)
     with open(os.path.join(payload, 'sources.json')) as f:
         presets = json.load(f)
-    return mod.menus(presets, chosen)
+    try:
+        return mod.menus(presets, chosen, light)
+    except TypeError:                     # a kit older than 1.2.4: no light mode
+        return mod.menus(presets, chosen)
 
 
 def step_sources():
@@ -1028,11 +1031,15 @@ def step_install(adb, chosen):
     adb.push(os.path.join(payload, 'sources.json'), chdir + '/bingie_sources.json')
     adb.sh('rm -f "%s/bingie_sc.py"' % chdir)              # the earlier StreamingCommunity-only module
 
+    ram = ram_mb(adb)
+    light = ram is not None and ram < LOW_RAM_MB
+    log('memory: %s MB, light mode: %s' % (ram, light))
+
     # chosen sources, for the kit's service (it rebuilds the menus when they change)
     tmp = tempfile.mkdtemp(dir=WORK)
     cfg = os.path.join(tmp, 'sources.json')
     with open(cfg, 'w') as f:
-        json.dump({'sources': chosen}, f)
+        json.dump({'sources': chosen, 'light': light}, f)
     kitdata = '%s/userdata/addon_data/%s' % (adb.home, KIT)
     adb.sh('mkdir -p "%s"' % kitdata)
     adb.push(cfg, kitdata + '/sources.json')
@@ -1040,7 +1047,7 @@ def step_install(adb, chosen):
     # Skin Shortcuts menus, written now so Bingie's first start already uses them
     ssc = '%s/userdata/addon_data/script.skinshortcuts' % adb.home
     adb.sh('mkdir -p "%s"' % ssc)
-    for fn, text in sorted(build_menus(stage, payload, chosen).items()):
+    for fn, text in sorted(build_menus(stage, payload, chosen, light).items()):
         path = os.path.join(tmp, fn)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text)
@@ -1051,10 +1058,6 @@ def step_install(adb, chosen):
 
     # Kodi settings: unknown sources on; skin only on a first
     # install, so a user who later picks another skin keeps it
-    ram = ram_mb(adb)
-    light = ram is not None and ram < LOW_RAM_MB
-    log('memory: %s MB, light mode: %s' % (ram, light))
-
     def gui(text):
         text = set_setting(text, 'addons.unknownsources', 'true')
         if light and not had_bingie:

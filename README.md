@@ -189,7 +189,7 @@ the service re-applies the setup only when the version changes.
   raise the kit version.
 - On TVs with little memory (1 to 1.5 GB, like many projectors and the Fire TV Stick) the
   installer sets Kodi up to use less of it: smaller posters and backgrounds, menus drawn at 720p,
-  no button sounds.
+  no button sounds, and one home row per channel (the Movies and TV Shows pages keep them all).
   To go back: delete `userdata/advancedsettings.xml` in Kodi's folder, and set
   Settings → System → Display → Limit GUI size back to Unlimited.
 - Works with Kodi 21 (Omega); Bingie's components are pinned to their Omega versions.

@@ -4,10 +4,11 @@
 Pure Python (no Kodi modules): used by the add-on's service on the TV and by
 the PC installer, so both always write the same menus.
 
-    menus(presets, chosen) -> {file name: xml text}
+    menus(presets, chosen, light=False) -> {file name: xml text}
 
 presets is the parsed sources.json; chosen is the ordered list of source ids
-(the first one gets the first rows).
+(the first one gets the first rows). light (TVs with little memory): only the
+first home row of each source on the home screen; the hubs keep every row.
 """
 import base64, json  # noqa: E401
 from xml.sax.saxutils import escape
@@ -50,7 +51,7 @@ def doc(items):
     return '<?xml version="1.0" encoding="utf-8"?>\n<shortcuts>\n%s</shortcuts>\n' % ''.join(items)
 
 
-def menus(presets, chosen):
+def menus(presets, chosen, light=False):
     srcs = presets['sources']
     chosen = [s for s in chosen if s in srcs]
 
@@ -63,7 +64,8 @@ def menus(presets, chosen):
     home = []                            # each source's home rows, in the configured order
     for s in chosen:
         by_id = {r['id']: r for r in srcs[s]['rows']}
-        home += [row(s, by_id[i]) for i in srcs[s].get('home', []) if i in by_id]
+        ids = [i for i in srcs[s].get('home', []) if i in by_id]
+        home += [row(s, by_id[i]) for i in (ids[:1] if light else ids)]
 
     files = {
         'skin.bingie-10000-1.DATA.xml': doc([shortcut(CONTINUE_LABEL, CONTINUE)] + home + defaults('Widget', 6)),
