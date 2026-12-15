@@ -99,6 +99,7 @@ def use_system_certificates():
 use_system_certificates()
 ID_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 NEED_MB = 700
+LOW_RAM_MB = 1600          # below this (1 GB and 1.5 GB TVs) Kodi is set up to use less memory
 # no console window per adb call when running as the windowed BingieTV-Setup.exe
 NOWIN = {'creationflags': 0x08000000} if os.name == 'nt' else {}   # CREATE_NO_WINDOW
 
@@ -405,7 +406,7 @@ def source_names(payload, chosen):
     return [srcs[s]['name'] for s in chosen if s in srcs]
 
 
-def build_menus(stage, payload, chosen):
+def build_menus(stage, payload, chosen, light=False):
     """Bingie's menu files, made by the kit's own generator (same as the service on the TV)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location(
@@ -414,7 +415,10 @@ def build_menus(stage, payload, chosen):
     spec.loader.exec_module(mod)
     with open(os.path.join(payload, 'sources.json')) as f:
         presets = json.load(f)
-    return mod.menus(presets, chosen)
+    try:
+        return mod.menus(presets, chosen, light)
+    except TypeError:                     # a kit older than 1.2.4: no light mode
+        return mod.menus(presets, chosen)
 
 
 def step_sources():
@@ -953,6 +957,12 @@ def edit_remote(adb, remote, fn):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+def ram_mb(adb):
+    """Total memory of the TV in MB, or None if it cannot be read."""
+    m = re.search(r'MemTotal:\s*(\d+)\s*kB', adb.sh('cat /proc/meminfo'))
+    return int(m.group(1)) // 1024 if m else None
+
+
 def push_if_missing(adb, local, remote):
     if adb.exists(remote):
         return False
@@ -1021,11 +1031,15 @@ def step_install(adb, chosen):
     adb.push(os.path.join(payload, 'sources.json'), chdir + '/bingie_sources.json')
     adb.sh('rm -f "%s/bingie_sc.py"' % chdir)              # the earlier StreamingCommunity-only module
 
+    ram = ram_mb(adb)
+    light = ram is not None and ram < LOW_RAM_MB
+    log('memory: %s MB, light mode: %s' % (ram, light))
+
     # chosen sources, for the kit's service (it rebuilds the menus when they change)
     tmp = tempfile.mkdtemp(dir=WORK)
     cfg = os.path.join(tmp, 'sources.json')
     with open(cfg, 'w') as f:
-        json.dump({'sources': chosen}, f)
+        json.dump({'sources': chosen, 'light': light}, f)
     kitdata = '%s/userdata/addon_data/%s' % (adb.home, KIT)
     adb.sh('mkdir -p "%s"' % kitdata)
     adb.push(cfg, kitdata + '/sources.json')
@@ -1033,7 +1047,7 @@ def step_install(adb, chosen):
     # Skin Shortcuts menus, written now so Bingie's first start already uses them
     ssc = '%s/userdata/addon_data/script.skinshortcuts' % adb.home
     adb.sh('mkdir -p "%s"' % ssc)
-    for fn, text in sorted(build_menus(stage, payload, chosen).items()):
+    for fn, text in sorted(build_menus(stage, payload, chosen, light).items()):
         path = os.path.join(tmp, fn)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text)
@@ -1046,9 +1060,21 @@ def step_install(adb, chosen):
     # install, so a user who later picks another skin keeps it
     def gui(text):
         text = set_setting(text, 'addons.unknownsources', 'true')
+        if light and not had_bingie:
+            # no button sounds and no RSS ticker: both stay loaded in memory
+            text = set_setting(text, 'lookandfeel.soundskin', '')
+            text = set_setting(text, 'lookandfeel.enablerssfeeds', 'false')
+            # draw the menus at 720p and scale them up: less than half the pixels of 1080p
+            # (videos still play at full resolution)
+            text = set_setting(text, 'videoscreen.limitgui', '720')
         return set_setting(text, 'lookandfeel.skin', SKIN) if not had_bingie else text
     edit_remote(adb, '%s/userdata/guisettings.xml' % adb.home, gui)
     ok('Unknown sources allowed' + ('' if had_bingie else ', Bingie set as the skin'))
+
+    # little memory: smaller posters and backgrounds (never over the user's own advancedsettings.xml)
+    if light and push_if_missing(adb, os.path.join(TEMPLATES, 'advancedsettings_light.xml'),
+                                 '%s/userdata/advancedsettings.xml' % adb.home):
+        ok('The TV has %d MB of memory: Kodi set up to use less of it' % ram)
 
     # Stream4Me repository as a File manager source (to reinstall / update S4Me from Kodi)
     edit_remote(adb, '%s/userdata/sources.xml' % adb.home, lambda t: add_file_source(t, *S4ME_REPO))
