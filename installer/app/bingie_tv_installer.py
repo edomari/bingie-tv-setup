@@ -99,6 +99,7 @@ def use_system_certificates():
 use_system_certificates()
 ID_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 NEED_MB = 700
+LOW_RAM_MB = 1600          # below this (1 GB and 1.5 GB TVs) Kodi is set up to use less memory
 # no console window per adb call when running as the windowed BingieTV-Setup.exe
 NOWIN = {'creationflags': 0x08000000} if os.name == 'nt' else {}   # CREATE_NO_WINDOW
 
@@ -953,6 +954,12 @@ def edit_remote(adb, remote, fn):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
+def ram_mb(adb):
+    """Total memory of the TV in MB, or None if it cannot be read."""
+    m = re.search(r'MemTotal:\s*(\d+)\s*kB', adb.sh('cat /proc/meminfo'))
+    return int(m.group(1)) // 1024 if m else None
+
+
 def push_if_missing(adb, local, remote):
     if adb.exists(remote):
         return False
@@ -1044,11 +1051,24 @@ def step_install(adb, chosen):
 
     # Kodi settings: unknown sources on; skin only on a first
     # install, so a user who later picks another skin keeps it
+    ram = ram_mb(adb)
+    light = ram is not None and ram < LOW_RAM_MB
+    log('memory: %s MB, light mode: %s' % (ram, light))
+
     def gui(text):
         text = set_setting(text, 'addons.unknownsources', 'true')
+        if light and not had_bingie:
+            # no button sounds and no RSS ticker: both stay loaded in memory
+            text = set_setting(text, 'lookandfeel.soundskin', '')
+            text = set_setting(text, 'lookandfeel.enablerssfeeds', 'false')
         return set_setting(text, 'lookandfeel.skin', SKIN) if not had_bingie else text
     edit_remote(adb, '%s/userdata/guisettings.xml' % adb.home, gui)
     ok('Unknown sources allowed' + ('' if had_bingie else ', Bingie set as the skin'))
+
+    # little memory: smaller posters and backgrounds (never over the user's own advancedsettings.xml)
+    if light and push_if_missing(adb, os.path.join(TEMPLATES, 'advancedsettings_light.xml'),
+                                 '%s/userdata/advancedsettings.xml' % adb.home):
+        ok('The TV has %d MB of memory: Kodi set up to use less of it' % ram)
 
     # Stream4Me repository as a File manager source (to reinstall / update S4Me from Kodi)
     edit_remote(adb, '%s/userdata/sources.xml' % adb.home, lambda t: add_file_source(t, *S4ME_REPO))

@@ -1,0 +1,8 @@
+<advancedsettings version="1.0">
+    <!-- Written by Bingie TV Setup on TVs with little memory (1-1.5 GB).
+         Posters and backgrounds are kept at a lower resolution: each one
+         takes less memory and loads faster. Delete this file to go back
+         to Kodi's defaults (720 and 1080). -->
+    <imageres>540</imageres>
+    <fanartres>720</fanartres>
+</advancedsettings>
