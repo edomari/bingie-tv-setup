@@ -340,6 +340,15 @@ class Adb:
         rc, out = self.run('pull', remote, local, timeout=timeout)
         return rc == 0 and os.path.exists(local)
 
+    def rm(self, path):
+        self.sh('rm -rf "%s"' % path)
+
+    def mkdir(self, path):
+        self.sh('mkdir -p "%s"' % path)
+
+    def listdir(self, path):
+        return self.sh('ls "%s" 2>/dev/null' % path).split()
+
     def sdk(self):
         out = self.sh('getprop ro.build.version.sdk')
         return int(out) if out.isdigit() else 0
@@ -354,6 +363,339 @@ class Adb:
         if 'offline' in out:
             return 'offline'
         return 'missing'
+
+
+# ------------------------------------------------------------ this computer
+
+KODI_DESKTOP = {
+    'mac-arm64': 'https://mirrors.kodi.tv/releases/osx/arm64/kodi-21.3-Omega-arm64.dmg',
+    'mac-x86_64': 'https://mirrors.kodi.tv/releases/osx/x86_64/kodi-21.3-Omega-x86_64.dmg',
+    'win64': 'https://mirrors.kodi.tv/releases/windows/win64/kodi-21.3-Omega-x64.exe',
+}
+WIN_STORE = 'XBMCFoundation.Kodi_4n2hpmxwrvr6p'
+LINUX_KODI = ('kodi.bin', 'kodi-x11', 'kodi-wayland', 'kodi-gbm', 'kodi')   # process names
+
+
+class LocalKodi:
+    """Kodi on this computer (macOS, Windows, Linux), with the same small set of
+    file operations as Adb, so the install steps work on it unchanged."""
+
+    def __init__(self):
+        self.home_dir = os.path.expanduser('~')
+        self.find()
+
+    # where Kodi is
+    def find(self):
+        h = self.home_dir
+        self.kind, self.app = None, None
+        if sys.platform == 'darwin':
+            self.home = os.path.join(h, 'Library', 'Application Support', 'Kodi')
+            self.logfile = os.path.join(h, 'Library', 'Logs', 'kodi.log')
+            for a in ('/Applications/Kodi.app', os.path.join(h, 'Applications', 'Kodi.app')):
+                if os.path.isdir(a):
+                    self.kind, self.app = 'mac', a
+                    break
+        elif os.name == 'nt':
+            self.home = os.path.join(os.environ.get('APPDATA', h), 'Kodi')
+            for pf in (os.environ.get('ProgramFiles'), os.environ.get('ProgramFiles(x86)'), os.environ.get('ProgramW6432')):
+                exe = os.path.join(pf, 'Kodi', 'kodi.exe') if pf else ''
+                if exe and os.path.exists(exe):
+                    self.kind, self.app = 'win', exe
+                    break
+            store = os.path.join(os.environ.get('LOCALAPPDATA', h), 'Packages', WIN_STORE, 'LocalCache', 'Roaming', 'Kodi')
+            if not self.kind and os.path.isdir(store):
+                self.kind, self.home = 'winstore', store
+            self.logfile = os.path.join(self.home, 'kodi.log')
+        else:
+            self.home = os.path.join(h, '.kodi')
+            flat = os.path.join(h, '.var', 'app', 'tv.kodi.Kodi', 'data')
+            if shutil.which('kodi'):
+                self.kind, self.app = 'linux', shutil.which('kodi')
+            elif shutil.which('flatpak') and self._run(['flatpak', 'info', 'tv.kodi.Kodi'])[0] == 0:
+                self.kind, self.home = 'flatpak', flat
+            self.logfile = os.path.join(self.home, 'temp', 'kodi.log')
+        log('local Kodi: %s %s, data %s' % (self.kind, self.app, self.home))
+        return self.kind
+
+    @staticmethod
+    def _run(cmd, timeout=60):
+        log('$ ' + ' '.join(cmd))
+        try:
+            p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout, **NOWIN)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log('  -> %s' % e)
+            return 1, ''
+        out = p.stdout.decode('utf-8', 'replace')
+        log('  -> %d %s' % (p.returncode, out.strip()[:300]))
+        return p.returncode, out
+
+    def version(self):
+        """Kodi's version, e.g. '21.3', or None if it cannot be told."""
+        v = None
+        if self.kind == 'mac':
+            import plistlib
+            try:
+                with open(os.path.join(self.app, 'Contents', 'Info.plist'), 'rb') as f:
+                    v = plistlib.load(f).get('CFBundleShortVersionString')
+            except (OSError, ValueError):
+                pass
+        elif self.kind == 'win':
+            v = self._run(['powershell', '-NoProfile', '-Command',
+                           '(Get-Item -LiteralPath "%s").VersionInfo.ProductVersion' % self.app])[1].strip()
+        elif self.kind == 'flatpak':
+            m = re.search(r'Version:\s*(\S+)', self._run(['flatpak', 'info', 'tv.kodi.Kodi'])[1])
+            v = m and m.group(1)
+        elif self.kind == 'linux':
+            v = self._run([self.app, '--version'], timeout=20)[1]
+        if not (v and re.search(r'\d+\.\d+', v)):          # what Kodi wrote at its last start
+            m = re.search(r'Starting Kodi \((\d+\.\d+)', self.read_log())
+            v = m and m.group(1)
+        m = v and re.search(r'\d+\.\d+', v)
+        return m.group(0) if m else None
+
+    # running Kodi
+    def running(self):
+        if self.kind == 'mac':
+            return self._run(['pgrep', '-x', 'Kodi'])[0] == 0
+        if self.kind in ('win', 'winstore'):
+            return 'kodi.exe' in self._run(['tasklist', '/FI', 'IMAGENAME eq kodi.exe', '/NH'])[1].lower()
+        if self.kind == 'flatpak':
+            return 'tv.kodi.Kodi' in self._run(['flatpak', 'ps', '--columns=application'])[1]
+        return any(self._run(['pgrep', '-x', n])[0] == 0 for n in LINUX_KODI)
+
+    def stop(self):
+        """Close Kodi the normal way (it saves its settings), forcing it only if it does not quit."""
+        if not self.running():
+            return
+        say('  Closing Kodi on this computer…')
+        if self.kind == 'mac':
+            self._run(['pkill', '-TERM', '-x', 'Kodi'])       # Kodi quits normally on SIGTERM
+        elif self.kind in ('win', 'winstore'):
+            self._run(['taskkill', '/IM', 'kodi.exe'])
+        elif self.kind == 'flatpak':
+            self._run(['flatpak', 'kill', 'tv.kodi.Kodi'])
+        else:
+            for n in LINUX_KODI:
+                self._run(['pkill', '-TERM', '-x', n])
+        for _ in range(30):
+            time.sleep(1)
+            if not self.running():
+                time.sleep(1)
+                return
+        if self.kind == 'mac':
+            self._run(['pkill', '-KILL', '-x', 'Kodi'])
+        elif self.kind in ('win', 'winstore'):
+            self._run(['taskkill', '/F', '/IM', 'kodi.exe'])
+        elif self.kind == 'flatpak':
+            self._run(['flatpak', 'kill', 'tv.kodi.Kodi'])
+        else:
+            for n in LINUX_KODI:
+                self._run(['pkill', '-KILL', '-x', n])
+        time.sleep(2)
+
+    def start(self):
+        kw = dict(NOWIN) if os.name == 'nt' else {'start_new_session': True}
+        cmd = {'mac': ['open', '-a', self.app or ''],
+               'win': [self.app or ''],
+               'winstore': ['explorer.exe', 'shell:AppsFolder\\%s!Kodi' % WIN_STORE],
+               'flatpak': ['flatpak', 'run', 'tv.kodi.Kodi'],
+               'linux': [self.app or 'kodi']}[self.kind]
+        log('$ ' + ' '.join(cmd))
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+
+    def read_log(self):
+        try:
+            with open(self.logfile, encoding='utf-8', errors='replace') as f:
+                return f.read()
+        except OSError:
+            return ''
+
+    # the same file operations as Adb
+    def exists(self, path):
+        return os.path.exists(path)
+
+    def push(self, local, remote, timeout=None):
+        if remote.endswith('/'):
+            os.makedirs(remote, exist_ok=True)
+            remote = os.path.join(remote, os.path.basename(local.rstrip('/\\')))
+        else:
+            os.makedirs(os.path.dirname(remote), exist_ok=True)
+        try:
+            if os.path.isdir(local):
+                shutil.rmtree(remote, ignore_errors=True)
+                shutil.copytree(local, remote)
+            else:
+                shutil.copyfile(local, remote)
+        except OSError as e:
+            raise Stop('Copying into Kodi\'s folder failed (%s): %s' % (os.path.basename(local), e))
+
+    def pull(self, remote, local, timeout=None):
+        try:
+            if os.path.isdir(remote):
+                shutil.copytree(remote, local, dirs_exist_ok=True)
+            else:
+                shutil.copyfile(remote, local)
+        except OSError:
+            return False
+        return os.path.exists(local)
+
+    def rm(self, path):
+        if os.path.isdir(path):
+            shutil.rmtree(path, ignore_errors=True)
+        elif os.path.exists(path):
+            os.remove(path)
+
+    def mkdir(self, path):
+        os.makedirs(path, exist_ok=True)
+
+    def listdir(self, path):
+        try:
+            return os.listdir(path)
+        except OSError:
+            return []
+
+    def addon_versions(self):
+        vers = {}
+        adir = os.path.join(self.home, 'addons')
+        for aid in self.listdir(adir):
+            try:
+                with open(os.path.join(adir, aid, 'addon.xml'), encoding='utf-8', errors='replace') as f:
+                    head = f.read(1500)
+            except OSError:
+                continue
+            m = re.search(r'<addon\b[^>]*?\bversion="([^"]+)"', head, re.S)
+            if m:
+                vers[aid] = m.group(1)
+        return vers
+
+
+def mac_arch():
+    """arm64 on Apple Silicon, also when this program runs under Rosetta."""
+    if platform.machine() == 'arm64':
+        return 'arm64'
+    try:
+        out = subprocess.run(['sysctl', '-n', 'sysctl.proc_translated'], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL).stdout.decode().strip()
+        return 'arm64' if out == '1' else 'x86_64'
+    except OSError:
+        return 'x86_64'
+
+
+def here_can_install_kodi():
+    """Setup downloads and installs Kodi itself on macOS and Windows; on Linux the user does."""
+    return sys.platform == 'darwin' or os.name == 'nt'
+
+
+def install_kodi_local(local):
+    """Download the official Kodi for this computer and install it (its data folder is kept)."""
+    if sys.platform == 'darwin':
+        url = KODI_DESKTOP['mac-' + mac_arch()]
+    elif os.name == 'nt':
+        if platform.machine().upper() not in ('AMD64', 'X86_64', 'ARM64'):
+            raise Stop('Kodi 21 for Windows needs a 64-bit Windows.')
+        url = KODI_DESKTOP['win64']
+    else:
+        raise Stop('Install Kodi 21 first, then run Setup again. The simplest way on Linux:\n'
+                   '    flatpak install flathub tv.kodi.Kodi\n'
+                   '(or your distribution\'s "kodi" package, if it is version 21 or newer).')
+    sha = fetch_text(url + '.sha256').split()[0].strip().lower()
+    pkg = download(url, os.path.join(DL, os.path.basename(url)), 'Kodi %s' % KODI_VERSION, sha256=sha)
+    local.stop()
+    if sys.platform == 'darwin':
+        say('  Installing Kodi in Applications…')
+        mnt = tempfile.mkdtemp(dir=WORK)
+        rc, out = local._run(['hdiutil', 'attach', '-nobrowse', '-readonly', '-mountpoint', mnt, pkg], timeout=300)
+        if rc != 0:
+            raise Stop('Cannot open the Kodi disk image:\n%s' % out.strip()[-300:])
+        try:
+            app = next((os.path.join(mnt, n) for n in os.listdir(mnt) if n.endswith('.app')), None)
+            if not app:
+                raise Stop('The Kodi disk image has no app inside.')
+            dest_dir = '/Applications' if os.access('/Applications', os.W_OK) else \
+                os.path.join(local.home_dir, 'Applications')
+            os.makedirs(dest_dir, exist_ok=True)
+            dest = os.path.join(dest_dir, 'Kodi.app')
+            shutil.rmtree(dest, ignore_errors=True)
+            rc, out = local._run(['ditto', app, dest], timeout=600)
+            if rc != 0:
+                raise Stop('Copying Kodi to %s failed:\n%s' % (dest_dir, out.strip()[-300:]))
+        finally:
+            local._run(['hdiutil', 'detach', '-quiet', mnt], timeout=120)
+            try:
+                os.rmdir(mnt)                        # the empty mount point
+            except OSError:
+                pass
+    else:
+        say('  Installing Kodi: Windows asks for permission, click "Yes".', 'y')
+        rc, out = local._run(['powershell', '-NoProfile', '-Command',
+                              'Start-Process -FilePath "%s" -ArgumentList "/S" -Verb RunAs -Wait' % pkg], timeout=900)
+        if rc != 0:
+            raise Stop('Kodi was not installed (permission refused?):\n%s' % out.strip()[-300:])
+    if not local.find() or local.kind == 'winstore':
+        raise Stop('Kodi was installed but cannot be found. Open it once, then run Setup again.')
+    ok('Kodi %s installed' % (local.version() or KODI_VERSION))
+
+
+def local_first_run(local):
+    """Kodi creates its folders and add-on database on its first start."""
+    if addons_db(local):
+        return
+    say('  Starting Kodi once, so it creates its folders…')
+    local.start()
+    t0 = time.time()
+    while time.time() - t0 < 180 and not addons_db(local):
+        time.sleep(3)
+    if not addons_db(local):
+        raise Stop('Kodi did not finish its first start. Open it, wait for its home screen,\n'
+                   'close it, then run Setup again.')
+    time.sleep(15)                                   # let Kodi finish its start-up and database writes
+    local.stop()
+    ok('Kodi first start completed')
+
+
+def local_backup(local):
+    """Copy Kodi's userdata (without thumbnails) into data/backup/<computer>-<date>."""
+    local.stop()
+    name = '%s-%s' % (re.sub(r'[^A-Za-z0-9]+', '_', socket.gethostname()) or 'computer',
+                      datetime.datetime.now().strftime('%Y%m%d-%H%M'))
+    dest = os.path.join(WORK, 'backup', name)
+    say('  Copying the settings (without thumbnails)…')
+    try:
+        shutil.copytree(os.path.join(local.home, 'userdata'), os.path.join(dest, 'userdata'),
+                        ignore=shutil.ignore_patterns('Thumbnails'))
+    except (OSError, shutil.Error) as e:
+        raise Stop('Backup failed (%s). Nothing has been changed in Kodi.' % e)
+    with open(os.path.join(dest, 'info.json'), 'w') as f:
+        json.dump({'device': {'computer': socket.gethostname(), 'model': 'computer'},
+                   'date': datetime.datetime.now().isoformat(), 'kodi': local.version()}, f, indent=1)
+    ok('Backup saved in: %s' % dest)
+    return dest
+
+
+def install_here(chosen, names):
+    """Console: set Bingie up in Kodi on this computer."""
+    step(2, 5, 'Kodi on this computer')
+    local = LocalKodi()
+    have = local.version() if local.kind else None
+    if local.kind == 'winstore':
+        ok('Kodi from the Microsoft Store found')
+    elif have and vtuple(have) >= KODI_MIN:
+        ok('Kodi %s is installed' % have)
+    else:
+        say('  Kodi %s' % ('%s is too old: this setup needs Kodi 21 or newer.' % have if have else 'is not installed.'))
+        if not yes('Download and install Kodi %s now?' % KODI_VERSION):
+            raise Stop('Kodi 21 or newer is needed. Installation cancelled.')
+        install_kodi_local(local)
+    if local.running() and not yes('Kodi is open: close it to continue?'):
+        raise Stop('Installation cancelled. Nothing has been changed in Kodi.')
+    local.stop()
+    local_first_run(local)
+    step(3, 5, 'Backing up Kodi settings')
+    backup = local_backup(local) if yes('Save a copy of the current Kodi settings? (recommended)') else None
+    kit_version = step_install(local, chosen)
+    done = step_start(local, kit_version)
+    finale(done, backup, names, here=True)
+    return 0
 
 
 def find_adb():
@@ -756,23 +1098,28 @@ def install_kodi(adb, dev):
 
 
 def addons_db(adb):
-    out = adb.sh('ls %s/userdata/Database/ 2>/dev/null' % adb.home)
-    dbs = [n for n in out.split() if re.match(r'^Addons\d+\.db$', n)]
+    dbs = [n for n in adb.listdir('%s/userdata/Database' % adb.home) if re.match(r'^Addons\d+\.db$', n)]
     return max(dbs, key=lambda n: int(re.findall(r'\d+', n)[0])) if dbs else None
 
 
 def stop_kodi(adb):
+    if isinstance(adb, LocalKodi):
+        return adb.stop()
     adb.sh('am force-stop %s' % KODI_PKG)
     time.sleep(2)
 
 
 def start_kodi(adb):
+    if isinstance(adb, LocalKodi):
+        return adb.start()
     out = adb.sh('am start -n %s/.Splash' % KODI_PKG)
     if 'Error' in out:
         adb.sh('monkey -p %s -c android.intent.category.LEANBACK_LAUNCHER 1' % KODI_PKG)
 
 
 def kodi_log(adb):
+    if isinstance(adb, LocalKodi):
+        return adb.read_log()
     return adb.sh('cat %s/temp/kodi.log 2>/dev/null' % adb.home, timeout=30)
 
 
@@ -845,6 +1192,8 @@ def make_backup(adb, dev):
 
 
 def device_addon_versions(adb):
+    if isinstance(adb, LocalKodi):
+        return adb.addon_versions()
     out = adb.sh('cd %s/addons 2>/dev/null && for f in */addon.xml; do echo "@@$f"; head -c 1500 "$f"; echo; done'
                  % adb.home, timeout=60)
     vers = {}
@@ -965,6 +1314,8 @@ def edit_remote(adb, remote, fn):
 
 def ram_mb(adb):
     """Total memory of the TV in MB, or None if it cannot be read."""
+    if isinstance(adb, LocalKodi):
+        return None                       # a computer: plenty of memory
     m = re.search(r'MemTotal:\s*(\d+)\s*kB', adb.sh('cat /proc/meminfo'))
     return int(m.group(1)) // 1024 if m else None
 
@@ -972,7 +1323,7 @@ def ram_mb(adb):
 def push_if_missing(adb, local, remote):
     if adb.exists(remote):
         return False
-    adb.sh('mkdir -p "%s"' % remote.rsplit('/', 1)[0])
+    adb.mkdir(remote.rsplit('/', 1)[0])
     adb.push(local, remote)
     return True
 
@@ -1004,7 +1355,8 @@ def enable_in_db(adb, ids):
     if con.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
         raise Stop('Kodi\'s add-on database looks damaged: not changing it.')
     con.close()
-    adb.sh('rm -f %s/%s-journal %s/%s-wal %s/%s-shm' % (rdir, db, rdir, db, rdir, db))
+    for ext in ('-journal', '-wal', '-shm'):
+        adb.rm('%s/%s%s' % (rdir, db, ext))
     adb.push(local, '%s/%s' % (rdir, db))
     shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1018,10 +1370,10 @@ def step_install(adb, chosen):
     stage, payload, manifest, todo = prepare_stage(have)
     ids = [a['id'] for a in manifest['addons']] + [S4ME, KIT]
 
-    say('  Copying %d add-ons to the TV:' % len(todo))
+    say('  Copying %d add-ons to Kodi:' % len(todo))
     for i, (aid, ver) in enumerate(todo, 1):
         UI.progress((i - 1) / len(todo), '[%d/%d] %s' % (i, len(todo), aid))
-        adb.sh('rm -rf "%s/addons/%s"' % (adb.home, aid))
+        adb.rm('%s/addons/%s' % (adb.home, aid))
         adb.push(os.path.join(stage, aid), '%s/addons/' % adb.home)
         if not adb.exists('%s/addons/%s/addon.xml' % (adb.home, aid)):
             UI.progress_done()
@@ -1035,7 +1387,7 @@ def step_install(adb, chosen):
     chdir = '%s/addons/%s/channels' % (adb.home, S4ME)
     adb.push(os.path.join(payload, 'bingie_s4me.py'), chdir + '/bingie_s4me.py')
     adb.push(os.path.join(payload, 'sources.json'), chdir + '/bingie_sources.json')
-    adb.sh('rm -f "%s/bingie_sc.py"' % chdir)              # the earlier StreamingCommunity-only module
+    adb.rm(chdir + '/bingie_sc.py')              # the earlier StreamingCommunity-only module
 
     ram = ram_mb(adb)
     light = ram is not None and ram < LOW_RAM_MB
@@ -1047,18 +1399,18 @@ def step_install(adb, chosen):
     with open(cfg, 'w') as f:
         json.dump({'sources': chosen, 'light': light}, f)
     kitdata = '%s/userdata/addon_data/%s' % (adb.home, KIT)
-    adb.sh('mkdir -p "%s"' % kitdata)
+    adb.mkdir(kitdata)
     adb.push(cfg, kitdata + '/sources.json')
 
     # Skin Shortcuts menus, written now so Bingie's first start already uses them
     ssc = '%s/userdata/addon_data/script.skinshortcuts' % adb.home
-    adb.sh('mkdir -p "%s"' % ssc)
+    adb.mkdir(ssc)
     for fn, text in sorted(build_menus(stage, payload, chosen, light).items()):
         path = os.path.join(tmp, fn)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text)
         adb.push(path, ssc + '/')
-    adb.sh('rm -f "%s/%s.hash"' % (ssc, SKIN))
+    adb.rm('%s/%s.hash' % (ssc, SKIN))
     shutil.rmtree(tmp, ignore_errors=True)
     ok('Menus written for: %s' % ', '.join(source_names(payload, chosen)))
 
@@ -1104,9 +1456,10 @@ def step_install(adb, chosen):
 
 def step_start(adb, kit_version):
     step(8, TOTAL, 'Starting Kodi and checking')
-    adb.sh('rm -f %s/temp/kodi.log' % adb.home)
+    adb.rm(adb.logfile if isinstance(adb, LocalKodi) else '%s/temp/kodi.log' % adb.home)
     start_kodi(adb)
-    say('  Kodi is starting on the TV. Bingie\'s first start can take 1-2 minutes…')
+    say('  Kodi is starting%s. Bingie\'s first start can take 1-2 minutes…'
+        % ('' if isinstance(adb, LocalKodi) else ' on the TV'))
     t0, seen, done = time.time(), set(), False
     while time.time() - t0 < 360:
         time.sleep(5)
@@ -1130,17 +1483,17 @@ def step_start(adb, kit_version):
     return done
 
 
-def finale(done, backup, names):
+def finale(done, backup, names, here=False):
     print()
     say('═' * 64, 'c')
     if done:
         say(' DONE! Bingie + Stream4Me is installed.', 'g')
     else:
         say(' Everything was copied, but Kodi\'s log did not show the final confirmation.', 'y')
-        say(' Usually closing and reopening Kodi on the TV is enough.', 'y')
+        say(' Usually closing and reopening Kodi%s is enough.' % ('' if here else ' on the TV'), 'y')
     say('═' * 64, 'c')
     bullets([
-        'On the TV, the first time Bingie opens it shows a setup wizard:',
+        '%s the first time Bingie opens it shows a setup wizard:' % ('In Kodi,' if here else 'On the TV,'),
         '  choose "Set recommended options", then "Get started with Bingie".',
         'Home has rows from: %s.' % ', '.join(names) if names else
         'Home has rows from the channels Kodi already had (the default ones on a first install).',
@@ -1152,7 +1505,8 @@ def finale(done, backup, names):
         say('Backup of the old settings: %s' % backup)
         say('  (to go back, run the installer again and choose "Restore a backup")')
     say('Detailed log: %s' % LOG)
-    say('For safety you can now turn "USB debugging" off on the TV.')
+    if not here:
+        say('For safety you can now turn "USB debugging" off on the TV.')
 
 
 # ------------------------------------------------------------------ restore
@@ -1432,12 +1786,16 @@ def main():
         'It guides you step by step. It takes about 10 minutes.',
     ])
     print()
-    say('  1) Install / update')
-    say('  2) Restore a backup')
-    say('  3) Quit')
+    say('  1) Install / update on a TV')
+    say('  2) Restore a backup on a TV')
+    say('  3) Install / update in Kodi on this computer')
+    say('  4) Quit')
     choice = ask('Choice', '1')
-    if choice == '3':
+    if choice == '4':
         return 0
+    if choice == '3':
+        chosen, names = step_sources()
+        return install_here(chosen, names)
     adb = step_adb(1, 3 if choice == '2' else TOTAL)
     if choice == '2':
         restore(adb)
