@@ -430,7 +430,7 @@ class ChannelsPage(Page):
         for s in order:
             src = p['sources'][s]
             self.tree.insert('', 'end', iid=s, text=self.mark(s in default) + src['name'],
-                             values=(', '.join(r['label'] for r in src['rows']),))
+                             values=(E.source_summary(src),))
         self.loaded = True
 
     @staticmethod

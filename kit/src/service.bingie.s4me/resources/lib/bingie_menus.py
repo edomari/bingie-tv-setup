@@ -9,6 +9,8 @@ the PC installer, so both always write the same menus.
 presets is the parsed sources.json; chosen is the ordered list of source ids
 (the first one gets the first rows). light (TVs with little memory): only the
 first home row of each source on the home screen; the hubs keep every row.
+Live sources (with "live" in sources.json) are not Stream4Me channels: together
+they add one "Live TV" row of Kodi's TV channels and a Live TV menu entry.
 """
 import base64, json  # noqa: E401
 from xml.sax.saxutils import escape
@@ -32,6 +34,8 @@ def row_path(source, row):
 
 CONTINUE = (s4me({'channel': MODULE, 'action': 'widget', 'row': 'continue'}) + RELOAD)
 CONTINUE_LABEL = 'Continue watching'
+LIVE = 'pvr://channels/tv/*'              # every TV channel of every PVR add-on
+LIVE_LABEL = 'Live TV'
 
 
 def shortcut(label, action, icon='', default_id=None):
@@ -53,7 +57,8 @@ def doc(items):
 
 def menus(presets, chosen, light=False):
     srcs = presets['sources']
-    chosen = [s for s in chosen if s in srcs]
+    live = [s for s in chosen if s in srcs and srcs[s].get('live')]
+    chosen = [s for s in chosen if s in srcs and not srcs[s].get('live')]
 
     def row(s, r):
         return shortcut('%s: %s' % (srcs[s]['name'], r['label']), row_path(s, r['id']))
@@ -66,6 +71,8 @@ def menus(presets, chosen, light=False):
         by_id = {r['id']: r for r in srcs[s]['rows']}
         ids = [i for i in srcs[s].get('home', []) if i in by_id]
         home += [row(s, by_id[i]) for i in (ids[:1] if light else ids)]
+    if live:
+        home.append(shortcut(LIVE_LABEL, LIVE))
 
     files = {
         'skin.bingie-10000-1.DATA.xml': doc([shortcut(CONTINUE_LABEL, CONTINUE)] + home + defaults('Widget', 6)),
@@ -83,6 +90,8 @@ def menus(presets, chosen, light=False):
     ]
     side += [shortcut(srcs[s]['name'], 'ActivateWindow(Videos,"%s",return)' % s4me({'channel': s, 'action': 'mainlist'}),
                       'shortcuts/antenna.png') for s in chosen]
+    if live:                             # Bingie's own Live TV page (channels, guide, search)
+        side.append(shortcut('$LOCALIZE[31088]', 'ActivateWindow(1116,return)', 'shortcuts/antenna.png'))
     side += [
         shortcut('$LOCALIZE[31025]', 'ActivateWindow(1119,return)', 'shortcuts/categories.png'),
         shortcut('$LOCALIZE[31534]', 'ActivateWindow(1114,return)', 'shortcuts/mylist.png'),

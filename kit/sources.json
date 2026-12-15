@@ -7,9 +7,13 @@
   "  index: n-th entry of the list",
   "  fallback: 'first' = if nothing matches, take the first browsable entry",
   "kind: movie / tv / mixed decides the Bingie hub (mixed: home only).",
-  "home: rows shown on Bingie's home screen, in order."
+  "home: rows shown on Bingie's home screen, in order.",
+  "live: not a Stream4Me channel but live TV channels from an M3U playlist (free",
+  "  channels collected by iptv-org), played through Kodi's IPTV Simple Client; the",
+  "  kit's service installs it from Kodi's official repository and adds a Live TV",
+  "  row and menu entry. Kodi reloads the playlist every day."
  ],
- "default": ["raiplay", "mediasetplay", "la7"],
+ "default": ["raiplay", "mediasetplay", "la7", "live_it"],
  "sources": {
   "raiplay": {
    "name": "RaiPlay",
@@ -79,6 +83,42 @@
      "path": [{"title": "aggiunti di recente", "type": "tvshow"}]}
    ],
    "home": ["movies_top10", "tv_top10", "movies_trending", "tv_trending"]
+  },
+  "live_it": {
+   "name": "Live TV: Italy",
+   "live": {"m3u": "https://iptv-org.github.io/iptv/countries/it.m3u"},
+   "rows": [],
+   "home": []
+  },
+  "live_uk": {
+   "name": "Live TV: United Kingdom",
+   "live": {"m3u": "https://iptv-org.github.io/iptv/countries/uk.m3u"},
+   "rows": [],
+   "home": []
+  },
+  "live_us": {
+   "name": "Live TV: United States",
+   "live": {"m3u": "https://iptv-org.github.io/iptv/countries/us.m3u"},
+   "rows": [],
+   "home": []
+  },
+  "live_fr": {
+   "name": "Live TV: France",
+   "live": {"m3u": "https://iptv-org.github.io/iptv/countries/fr.m3u"},
+   "rows": [],
+   "home": []
+  },
+  "live_de": {
+   "name": "Live TV: Germany",
+   "live": {"m3u": "https://iptv-org.github.io/iptv/countries/de.m3u"},
+   "rows": [],
+   "home": []
+  },
+  "live_es": {
+   "name": "Live TV: Spain",
+   "live": {"m3u": "https://iptv-org.github.io/iptv/countries/es.m3u"},
+   "rows": [],
+   "home": []
   }
  }
 }
