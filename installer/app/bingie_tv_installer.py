@@ -621,6 +621,10 @@ def install_kodi_local(local):
                 raise Stop('Copying Kodi to %s failed:\n%s' % (dest_dir, out.strip()[-300:]))
         finally:
             local._run(['hdiutil', 'detach', '-quiet', mnt], timeout=120)
+            try:
+                os.rmdir(mnt)                        # the empty mount point
+            except OSError:
+                pass
     else:
         say('  Installing Kodi: Windows asks for permission, click "Yes".', 'y')
         rc, out = local._run(['powershell', '-NoProfile', '-Command',
