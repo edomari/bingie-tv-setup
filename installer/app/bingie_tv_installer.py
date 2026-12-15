@@ -1061,6 +1061,9 @@ def step_install(adb, chosen):
             # no button sounds and no RSS ticker: both stay loaded in memory
             text = set_setting(text, 'lookandfeel.soundskin', '')
             text = set_setting(text, 'lookandfeel.enablerssfeeds', 'false')
+            # draw the menus at 720p and scale them up: less than half the pixels of 1080p
+            # (videos still play at full resolution)
+            text = set_setting(text, 'videoscreen.limitgui', '720')
         return set_setting(text, 'lookandfeel.skin', SKIN) if not had_bingie else text
     edit_remote(adb, '%s/userdata/guisettings.xml' % adb.home, gui)
     ok('Unknown sources allowed' + ('' if had_bingie else ', Bingie set as the skin'))

@@ -188,6 +188,8 @@ the service re-applies the setup only when the version changes.
 - To add a channel, add it to `kit/sources.json` with the menu path of each row, then
   raise the kit version.
 - On TVs with little memory (1 to 1.5 GB, like many projectors and the Fire TV Stick) the
-  installer sets Kodi up to use less of it: smaller posters and backgrounds, no button sounds.
-  Delete `userdata/advancedsettings.xml` in Kodi's folder to go back to the defaults.
+  installer sets Kodi up to use less of it: smaller posters and backgrounds, menus drawn at 720p,
+  no button sounds.
+  To go back: delete `userdata/advancedsettings.xml` in Kodi's folder, and set
+  Settings → System → Display → Limit GUI size back to Unlimited.
 - Works with Kodi 21 (Omega); Bingie's components are pinned to their Omega versions.
