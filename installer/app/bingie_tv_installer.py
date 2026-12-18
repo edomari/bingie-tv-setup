@@ -1679,15 +1679,19 @@ class ChoiceServer:
     """Serves the chosen channels to the kit in Kodi while it starts.
 
     On Vega OS the PC cannot write into Kodi's folders and every app has its own /tmp,
-    so the kit asks http://127.0.0.1:VEGA_PORT/sources.json, which adb reverse maps to this PC."""
+    so the kit asks http://127.0.0.1:VEGA_PORT/sources.json, which adb reverse maps to this PC.
+    The kit also tells when it wants Kodi restarted (/restart) and when it has finished (/done)."""
 
-    def __init__(self, adb, chosen):
+    def __init__(self, adb, chosen, light=False):
         import http.server
-        body = json.dumps({'sources': chosen}).encode('utf-8')
+        body = json.dumps({'sources': chosen, 'light': light}).encode('utf-8')
+        self.sent, self.restart, self.done = (threading.Event() for _ in range(3))
+        events = {'/sources.json': self.sent, '/restart': self.restart, '/done': self.done}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                if self.path.split('?')[0] != '/sources.json':
+                path = self.path.split('?')[0]
+                if path not in events:
                     self.send_error(404)
                     return
                 self.send_response(200)
@@ -1695,7 +1699,8 @@ class ChoiceServer:
                 self.send_header('Content-Length', str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
-                log('channels served to the Fire TV')
+                log('kit on the Fire TV: %s' % path)
+                events[path].set()
 
             def log_message(self, *a):
                 pass
@@ -1722,14 +1727,17 @@ class ChoiceServer:
 def vega_start(adb, kit_version, chosen):
     """Start Kodi, hand it the chosen channels and follow the kit's lines in the Fire TV's log
     until it has finished. Returns (done, channels_received)."""
-    server = ChoiceServer(adb, chosen)
+    ram = ram_mb(adb)
+    light = ram is not None and ram < LOW_RAM_MB
+    log('memory: %s MB, light mode: %s' % (ram, light))
+    server = ChoiceServer(adb, chosen, light)
     try:
-        return _vega_start(adb, kit_version)
+        return _vega_start(adb, kit_version, server)
     finally:
         server.close()
 
 
-def _vega_start(adb, kit_version):
+def _vega_start(adb, kit_version, server):
     # only lines from now on: without --since the stream starts with old ones (an earlier "setup … done")
     cmd = [adb.exe, '-s', adb.serial, 'shell', 'loggingctl log -f -S "$(date \'+%Y-%m-%d %H:%M:%S\')"']
     log('$ ' + ' '.join(cmd))
@@ -1751,9 +1759,9 @@ def _vega_start(adb, kit_version):
         time.sleep(1)
     adb.sh('vmsgr send pkg://%s.main' % VEGA_APP)
     say('  Kodi is starting on the Fire TV. The first start can take 1-2 minutes…')
-    done, shown = False, 0
+    done, shown, restarted = False, 0, False
     t0 = time.time()
-    while proc and time.time() - t0 < 360 and not ended.is_set():
+    while time.time() - t0 < 360:
         time.sleep(2)
         for msg in lines[shown:]:
             say('    · ' + msg)
@@ -1763,15 +1771,32 @@ def _vega_start(adb, kit_version):
         if 'Traceback' in joined:
             warn('The kit reported an error (details in %s).' % LOG)
             break
+        if server.done.is_set():
+            done = True
+            break
+        if server.restart.is_set():
+            # everything is unpacked: Kodi must start again to read the add-ons' texts
+            if not restarted:
+                restarted = True
+                say('  Restarting Kodi with Bingie…')
+                vega_stop_kodi(adb)
+                adb.sh('vmsgr send pkg://%s.main' % VEGA_APP)
+            continue                                 # then only /done counts, not the log
+        if ended.is_set() or not proc:
+            if server.srv:
+                continue                             # no log, but the kit can still tell
+            break
         if re.search(r'setup %s done' % re.escape(kit_version or ''), joined) or \
            (kit_version is None and 'setup ' in joined and ' done' in joined) or \
            ('done, exiting' in joined and 'setup' not in joined):
+            if server.restart.wait(8):               # the kit asks for the restart just after this line
+                continue
             done = True
             break
     if proc:
         proc.kill()
     joined = '\n'.join(lines)
-    received = 'sources from the PC installer' in joined
+    received = server.sent.is_set() or 'sources from the PC installer' in joined
     if not received:
         warn('Kodi did not receive the channel choice: it keeps the channels it had '
              '(the default ones on a first install).')

@@ -40,7 +40,7 @@ S4ME = 'plugin.video.s4me'
 S4ME_ZIP = os.path.join(PAYLOAD, 's4me', S4ME + '.zip')     # only in the Vega OS package
 S4ME_DATA = xbmcvfs.translatePath('special://profile/addon_data/%s/' % S4ME)
 TEMPLATES = os.path.join(PAYLOAD, 'templates')               # only in the Vega OS package
-INSTALLER_URL = 'http://127.0.0.1:47900/sources.json'       # Vega OS: the PC installer, via adb reverse
+INSTALLER_URL = 'http://127.0.0.1:47900/'                   # Vega OS: the PC installer, via adb reverse
 SKIN = 'skin.bingie'
 # add-ons whose next major version breaks Bingie: auto-update off, and that version is replaced by
 # the bundled one (Kodi 22+'s official repo has Skin Shortcuts 3; Bingie is built for Skin Shortcuts 2)
@@ -286,8 +286,9 @@ def import_choice():
         return
     import urllib.request
     try:
-        with urllib.request.urlopen(INSTALLER_URL, timeout=3) as r:
-            chosen = json.loads(r.read().decode('utf-8'))['sources']
+        with urllib.request.urlopen(INSTALLER_URL + 'sources.json', timeout=3) as r:
+            offer = json.loads(r.read().decode('utf-8'))
+        chosen, light = offer['sources'], bool(offer.get('light'))
         if not (isinstance(chosen, list) and all(isinstance(c, str) for c in chosen)):
             raise ValueError('not a list of names')
     except Exception as e:
@@ -295,15 +296,61 @@ def import_choice():
         return
     try:
         with open(CONFIG) as f:
-            if json.load(f).get('sources') == chosen:
+            have = json.load(f)
+            if have.get('sources') == chosen and bool(have.get('light')) == light:
                 log('sources from the PC installer: unchanged')
                 return
     except Exception:
         pass
     os.makedirs(PROFILE, exist_ok=True)
     with open(CONFIG, 'w') as f:
-        json.dump({'sources': chosen}, f)
-    log('sources from the PC installer: %s' % ', '.join(chosen))
+        json.dump({'sources': chosen, 'light': light}, f)
+    log('sources from the PC installer: %s%s' % (', '.join(chosen), ' (little memory)' if light else ''))
+
+
+def tell_installer(what):
+    """Vega OS: tell the PC installer something ('restart', 'done'). True if it took it.
+
+    Not through the log: Vega OS drops log lines when there are many."""
+    if not os.path.exists(S4ME_ZIP):
+        return False
+    import urllib.request
+    try:
+        with urllib.request.urlopen(INSTALLER_URL + what, timeout=3) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def write_guisettings(values):
+    """Vega OS: set values in Kodi's guisettings.xml, for the next start. Only of use if Kodi
+    is then stopped by force: a normal exit writes the file again."""
+    import xml.etree.ElementTree as ET
+    path = xbmcvfs.translatePath('special://profile/guisettings.xml')
+    root = ET.parse(path).getroot() if os.path.exists(path) else ET.Element('settings', version='2')
+    for sid, value in values.items():
+        node = next((n for n in root.iter('setting') if n.get('id') == sid), None)
+        if node is None:
+            node = ET.SubElement(root, 'setting', id=sid)
+        node.attrib.pop('default', None)
+        node.text = value
+    ET.ElementTree(root).write(path + '.new', encoding='utf-8')
+    os.replace(path + '.new', path)
+
+
+def restart_into_bingie(state):
+    """Vega OS, add-ons just unpacked: have the PC installer restart Kodi, with Bingie as the skin
+    if it was never switched to. True if Kodi is about to be stopped.
+
+    Kodi reads the add-ons' translated texts only when it starts: until then Stream4Me's are
+    empty and its channel menus, so all the rows, fail. Starting straight into Bingie also
+    avoids loading it on top of everything else, which crashed a stick with 1 GB."""
+    if not state.get('skin_switched'):
+        values = {'lookandfeel.skin': SKIN}
+        if light_mode():                              # both stay loaded in memory
+            values.update({'lookandfeel.soundskin': '', 'lookandfeel.enablerssfeeds': 'false'})
+        write_guisettings(values)
+    return tell_installer('restart')
 
 
 def chosen_sources():
@@ -506,15 +553,20 @@ def setup():
     kit = manifest['version']
 
     import_choice()
-    if not xbmc.getCondVisibility('System.HasAddon(%s)' % S4ME) and not install_s4me():
+    had_s4me = xbmc.getCondVisibility('System.HasAddon(%s)' % S4ME)
+    if not had_s4me and not install_s4me():
         log('Stream4Me not installed, nothing to do', xbmc.LOGWARNING)
         notify('Install Stream4Me (plugin.video.s4me) first', 8000)
         return
     if os.path.isdir(TEMPLATES):
         s4me_templates(chosen_sources()[1])
+        if light_mode() and copy_if_missing(os.path.join(TEMPLATES, 'advancedsettings_light.xml'),
+                                            xbmcvfs.translatePath('special://profile/advancedsettings.xml')):
+            log('little memory: smaller posters and backgrounds')
 
     sync_module()
 
+    unpacked = not had_s4me
     if state.get('kit') != kit:
         notify('Installing Bingie…', 8000)
         hold_updates()
@@ -530,6 +582,7 @@ def setup():
         state['kit'] = kit
         state['installed'] = extracted
         save_state(state)
+        unpacked = unpacked or bool(extracted)
         log('setup %s done (%d add-ons installed)' % (kit, len(extracted)))
     elif menus_outdated(state):
         write_menus(state, force=True)                 # the installer changed the sources or light mode
@@ -537,6 +590,11 @@ def setup():
         log('menus rewritten for sources %s' % ', '.join(state['sources']))
     if state.get('kit') == kit:
         keep_held(manifest, state)
+
+    if unpacked and os.path.exists(S4ME_ZIP) and restart_into_bingie(state):
+        log('the PC installer restarts Kodi')
+        monitor.waitForAbort(30)
+        return
 
     if not state.get('skin_switched') and xbmc.getSkinDir() == SKIN:
         # already Bingie (the PC installer sets it in guisettings.xml): nothing to
@@ -552,10 +610,14 @@ def setup():
         if switch_skin():
             state['skin_switched'] = True
             save_state(state)
-            notify('Bingie ready: rows, search and "Continue watching"', 8000)
+            if unpacked and os.path.exists(S4ME_ZIP):     # no installer to restart Kodi
+                notify('Close and open Kodi once to see the channels', 15000)
+            else:
+                notify('Bingie ready: rows, search and "Continue watching"', 8000)
         else:
             notify('Select Bingie in Settings > Interface > Skin', 10000)
 
+    tell_installer('done')
     setup_live(state)
 
 

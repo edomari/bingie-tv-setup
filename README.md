@@ -149,7 +149,7 @@ Vega OS sticks (Fire TV Stick 4K Select and later) have no Android and no offici
 and the PC cannot write into an app's folders there. For them the installer installs a
 complete Kodi package with Bingie, Stream4Me and the kit inside,
 `BingieTV-Kodi-Vega-armv7.vpkg`, and leaves the chosen channels on the stick for the kit
-to pick up. Setup recognises a Vega stick by itself. It takes the package from the
+to pick up. Kodi is then restarted once, straight into Bingie. Setup recognises a Vega stick by itself. It takes the package from the
 Downloads folder or the folder next to the setup program, or downloads it from the
 latest release (which only works while the repository is public). The stick needs
 developer mode and ADB debugging, like other Fire TVs. Backups are not possible on Vega
@@ -212,5 +212,6 @@ the service re-applies the setup only when the version changes.
   installer sets Kodi up to use less of it: smaller posters and backgrounds, menus drawn at 720p,
   no button sounds, and one home row per channel (the Movies and TV Shows pages keep them all).
   To go back: delete `userdata/advancedsettings.xml` in Kodi's folder, and set
-  Settings → System → Display → Limit GUI size back to Unlimited.
+  Settings → System → Display → Limit GUI size back to Unlimited. On Vega OS the menus stay at
+  1080p: Kodi has that setting only on Android.
 - Works with Kodi 21 (Omega); Bingie's components are pinned to their Omega versions.
