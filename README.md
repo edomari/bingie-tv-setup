@@ -52,7 +52,8 @@ The live channels are the free ones collected by [iptv-org](https://github.com/i
 (Rai, Nove, Real Time, Mediaset and local channels for Italy). They play through Kodi's
 IPTV Simple Client, which the setup installs from Kodi's official repository the first time,
 and Kodi reloads the list every day. Channels marked as geo-blocked work only from their
-own country.
+own country. Live TV is not available on Fire TV sticks with Vega OS: Kodi's repository has
+no IPTV Simple Client for them.
 
 RaiPlay, Mediaset Infinity, La7 and Live TV: Italy are chosen by default. Run the installer again to
 change the channels. Before changing Kodi it saves a backup of the settings to the
@@ -73,15 +74,14 @@ The Linux program runs on Debian 11+, Ubuntu 20.04+, Fedora 32+, RHEL/Alma/Rocky
 openSUSE, Arch, Mint, …; every release is tested on Fedora, Debian, Ubuntu, openSUSE and Arch.
 
 <details>
-<summary><b>Other ways to run it</b> (macOS without the app, or from the repository)</summary>
+<summary><b>Other ways to run it</b> (with your own Python, or from the repository)</summary>
 
 <br>
 
-**macOS without the app:** download `BingieTV-Installer-<version>.zip` (or the repository
-itself: *Code › Download ZIP* or `git clone`), extract it and double-click
-`Install-Mac.command` (the first time: right-click › *Open*). It needs Python 3, best from
-python.org. It opens the same wizard when Python has a working Tk (python.org does; Apple's
-own `python3` does not on recent macOS), otherwise it runs the same steps in the Terminal.
+**With your own Python 3.8+**, on any system: download `BingieTV-Installer-<version>.zip`,
+extract it and run, in its folder, `python3 app/bingie_tv_gui.py` (wizard) or
+`python3 app/bingie_tv_installer.py` (terminal). The wizard needs a Python with a working Tk:
+python.org's has it, Apple's own `python3` does not on recent macOS.
 
 **From a copy of the repository**, on any system with Python 3:
 `python3 installer/app/bingie_tv_gui.py` (wizard) or
@@ -161,7 +161,6 @@ OS: the PC cannot read Kodi's settings there.
 
 | Path | Contents |
 |---|---|
-| `Install-Mac.command` | the macOS launcher; it works both from the zip and from the repository |
 | `installer/app/bingie_tv_gui.py` | the setup wizard (tkinter) |
 | `installer/app/bingie_tv_installer.py` | the installer engine, also usable as a terminal program (Python 3.8+ standard library only) |
 | `installer/app/templates/` | Stream4Me settings applied to a new installation |
