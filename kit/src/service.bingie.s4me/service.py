@@ -314,7 +314,11 @@ def chosen_sources():
             chosen = json.load(f)['sources']
     except Exception:
         chosen = presets['default']
-    return presets, [s for s in chosen if s in presets['sources']]
+    chosen = [s for s in chosen if s in presets['sources']]
+    if os.path.exists(S4ME_ZIP):
+        # Vega OS: no Live TV, Kodi's repository has no IPTV Simple Client for it
+        chosen = [s for s in chosen if not presets['sources'][s].get('live')]
+    return presets, chosen
 
 
 def light_mode():

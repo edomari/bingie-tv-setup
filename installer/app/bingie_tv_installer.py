@@ -23,8 +23,8 @@ chosen channels in /tmp/bingie-tv for the kit, starts Kodi and follows the kit
 in the Fire TV's log. No backup there: the PC cannot read Kodi's settings.
 
 Uses only the Python standard library (3.8+). Usually started through the setup
-wizard (bingie_tv_gui.py, also BingieTV-Setup.exe / the Linux program) or
-"Install-Mac.command"; run directly, it is the terminal version.
+wizard (bingie_tv_gui.py, also BingieTV-Setup.exe / the macOS app / the Linux
+program); run directly, it is the terminal version.
 """
 import datetime, hashlib, io, json, os, platform, re, shutil, socket, sqlite3  # noqa: E401
 import stat, subprocess, sys, tarfile, tempfile, threading, time, urllib.request, zipfile  # noqa: E401
@@ -1625,8 +1625,17 @@ def vega_stop_kodi(adb):
     time.sleep(2)
 
 
+def vega_channels(srcs, chosen):
+    """The chosen channels a Vega stick can have: no Live TV, because Kodi's repository
+    has no IPTV Simple Client for Vega OS (nor for any Linux)."""
+    return [s for s in chosen if not srcs.get(s, {}).get('live')]
+
+
 def vega_install(adb, chosen):
     """Install the Kodi package (Bingie + Stream4Me inside) and leave the chosen channels for its kit."""
+    if not chosen:
+        raise Stop('Live TV is not available on a Fire TV with Vega OS.\n'
+                   'Run Setup again and choose at least one other channel.')
     pkg = vega_package()
     log('vega package %s' % pkg)
     size_mb = os.path.getsize(pkg) // 2 ** 20
@@ -1805,6 +1814,11 @@ def main():
     step_connect(adb)
     dev = step_device(adb)
     if dev.get('vega'):
+        srcs = kit_presets()['sources']
+        picked, chosen = chosen, vega_channels(srcs, chosen)
+        names = [srcs[s]['name'] for s in chosen]
+        if chosen != picked:
+            warn('Live TV is not available on Vega OS: it is left out.')
         step(5, TOTAL, 'Kodi with Bingie + Stream4Me (Vega OS)')
         vega_install(adb, chosen)
         step(8, TOTAL, 'Starting Kodi and checking')
