@@ -19,7 +19,7 @@
 #    other channels reopen the title through the channel's search.
 # ------------------------------------------------------------
 
-import importlib, json, os, re, sys, time  # noqa: E401
+import importlib, json, os, re, sys, threading, time  # noqa: E401
 
 from core.item import Item
 from platformcode import config, logger
@@ -512,8 +512,11 @@ def _ensure_hook():
                 src = f.read()
             new = _patch(path, src)
             if new != src:
-                with open(path, 'w') as f:
+                # several rows run at once: nobody may read a half-written file
+                tmp = '%s.%d.%d' % (path, os.getpid(), threading.get_ident())
+                with open(tmp, 'w') as f:
                     f.write(new)
+                os.replace(tmp, path)
                 logger.info('%s: patched %s' % (ME, path))
         except Exception:
             import traceback

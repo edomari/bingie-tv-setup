@@ -748,12 +748,17 @@ class ReadyPage(Page):
         else:
             self.next_label = 'Install'
             self.set_header('Ready to install', 'Setup is ready to set up Bingie on your TV.')
-            names = [self.st['presets']['sources'][s]['name'] for s in self.st['chosen']]
+            srcs, chosen = self.st['presets']['sources'], self.st['chosen']
+            if vega:
+                chosen = E.vega_channels(srcs, chosen)
+            names = [srcs[s]['name'] for s in chosen]
             if vega:
                 lines += ['', 'Kodi:', '      Kodi for Vega OS with Bingie and Stream4Me inside will be installed',
                           '      ' + ('(it updates the Kodi already there; its settings and add-ons are kept)'
                                       if kodi else '(downloaded first if it is not on this PC)'),
-                          '', 'Channels, in this order:', '      ' + ', '.join(names)]
+                          '', 'Channels, in this order:', '      ' + (', '.join(names) or 'none: go back and choose some')]
+                if len(chosen) < len(self.st['chosen']):
+                    lines.append('      (Live TV is not available on Vega OS)')
                 self.text.configure(state='normal')
                 self.text.delete('1.0', 'end')
                 self.text.insert('1.0', '\n'.join(lines))
@@ -903,10 +908,11 @@ class WorkPage(Page):
         if dev.get('here'):
             return self.work_here()
         if dev.get('vega'):
+            chosen = E.vega_channels(st['presets']['sources'], st['chosen'])
             self.mark(0, 3, 'Installing Kodi with Bingie and Stream4Me')
-            E.vega_install(adb, st['chosen'])
+            E.vega_install(adb, chosen)
             self.mark(2, 3, 'Starting Kodi and checking')
-            ok, received = E.vega_start(adb, None, st['chosen'])
+            ok, received = E.vega_start(adb, None, chosen)
             st['channels_received'] = received
             self.wiz.q.put(('total', 100))
             return ok
@@ -997,7 +1003,10 @@ class FinishPage(Page):
             self.body.configure(text='Kodi on your TV has its previous settings again and has been restarted.\n\n'
                                      'For safety you can now turn "USB debugging" off on the TV.')
             return
-        names = ', '.join(st['presets']['sources'][s]['name'] for s in st['chosen'])
+        srcs, chosen = st['presets']['sources'], st['chosen']
+        if st['dev'].get('vega'):
+            chosen = E.vega_channels(srcs, chosen)
+        names = ', '.join(srcs[s]['name'] for s in chosen)
         if st.get('channels_received') is False:
             names = 'the channels Kodi already had (the default ones on a first install)'
         self.head.configure(text='Completing the Bingie TV\nSetup Wizard' if res == 'ok' else 'Almost done')
