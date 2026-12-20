@@ -37,7 +37,7 @@ NOT_CONTENT = ('search', 'mainlist', 'channel_config', 'setting_channel', 'confi
 
 def _presets():
     try:
-        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bingie_sources.json')) as f:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bingie_sources.json'), encoding='utf-8') as f:
             return json.load(f)['sources']
     except Exception:
         import traceback
@@ -176,7 +176,7 @@ def _store_path():
 
 def _load():
     try:
-        with open(_store_path()) as f:
+        with open(_store_path(), encoding='utf-8') as f:
             return json.load(f)
     except Exception:
         return {}
@@ -188,11 +188,11 @@ def _save(data):
     # unique temp name: S4Me may run two playback monitors at once
     tmp = '%s.%s.%s.tmp' % (path, os.getpid(), threading.get_ident())
     try:
-        with open(tmp, 'w') as f:
+        with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(data, f)
         os.replace(tmp, path)
     except OSError:
-        with open(path, 'w') as f:
+        with open(path, 'w', encoding='utf-8') as f:
             json.dump(data, f)
         try:
             os.remove(tmp)
@@ -508,13 +508,13 @@ def _ensure_hook():
     for parts in (('platformcode', 'xbmc_videolibrary.py'), ('platformcode', 'platformtools.py')):
         try:
             path = os.path.join(config.get_runtime_path(), *parts)
-            with open(path) as f:
+            with open(path, encoding='utf-8') as f:
                 src = f.read()
             new = _patch(path, src)
             if new != src:
                 # several rows run at once: nobody may read a half-written file
                 tmp = '%s.%d.%d' % (path, os.getpid(), threading.get_ident())
-                with open(tmp, 'w') as f:
+                with open(tmp, 'w', encoding='utf-8') as f:
                     f.write(new)
                 os.replace(tmp, path)
                 logger.info('%s: patched %s' % (ME, path))

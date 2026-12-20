@@ -75,7 +75,7 @@ def vtuple(v):
 
 def load_state():
     try:
-        with open(STATE) as f:
+        with open(STATE, encoding='utf-8') as f:
             return json.load(f)
     except Exception:
         return {}
@@ -83,7 +83,7 @@ def load_state():
 
 def save_state(state):
     os.makedirs(PROFILE, exist_ok=True)
-    with open(STATE, 'w') as f:
+    with open(STATE, 'w', encoding='utf-8') as f:
         json.dump(state, f, indent=1)
 
 
@@ -295,7 +295,7 @@ def import_choice():
         log('no installer choice at %s (%s)' % (INSTALLER_URL, e))
         return
     try:
-        with open(CONFIG) as f:
+        with open(CONFIG, encoding='utf-8') as f:
             have = json.load(f)
             if have.get('sources') == chosen and bool(have.get('light')) == light:
                 log('sources from the PC installer: unchanged')
@@ -303,7 +303,7 @@ def import_choice():
     except Exception:
         pass
     os.makedirs(PROFILE, exist_ok=True)
-    with open(CONFIG, 'w') as f:
+    with open(CONFIG, 'w', encoding='utf-8') as f:
         json.dump({'sources': chosen, 'light': light}, f)
     log('sources from the PC installer: %s%s' % (', '.join(chosen), ' (little memory)' if light else ''))
 
@@ -338,6 +338,35 @@ def write_guisettings(values):
     os.replace(path + '.new', path)
 
 
+def skip_wizard():
+    """Mark Bingie's first-run wizard as done, before Bingie is loaded for the first time.
+
+    Returns the Kodi options it would have set; none if the user already went through it.
+    (When the PC installer sets the skin itself, it does this too.)"""
+    import sys
+    sys.path.insert(0, os.path.join(HERE, 'resources', 'lib'))
+    import bingie_skin
+    path = xbmcvfs.translatePath('special://profile/addon_data/%s/settings.xml' % SKIN)
+    try:
+        text = ''
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+        new = bingie_skin.skip_wizard(text)
+        if new == text:
+            return {}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.new', 'w', encoding='utf-8') as f:
+            f.write(new)
+        os.replace(path + '.new', path)
+    except (OSError, ValueError) as e:
+        log('could not skip the Bingie wizard: %s' % e, xbmc.LOGWARNING)
+        return {}
+    log('Bingie wizard skipped')
+    tv = os.path.exists(S4ME_ZIP) or xbmc.getCondVisibility('System.Platform.Android')
+    return bingie_skin.kodi_options(tv)
+
+
 def restart_into_bingie(state):
     """Vega OS, add-ons just unpacked: have the PC installer restart Kodi, with Bingie as the skin
     if it was never switched to. True if Kodi is about to be stopped.
@@ -347,6 +376,7 @@ def restart_into_bingie(state):
     avoids loading it on top of everything else, which crashed a stick with 1 GB."""
     if not state.get('skin_switched'):
         values = {'lookandfeel.skin': SKIN}
+        values.update({sid: 'true' if v else 'false' for sid, v in skip_wizard().items()})
         if light_mode():                              # both stay loaded in memory
             values.update({'lookandfeel.soundskin': '', 'lookandfeel.enablerssfeeds': 'false'})
         write_guisettings(values)
@@ -354,10 +384,10 @@ def restart_into_bingie(state):
 
 
 def chosen_sources():
-    with open(PRESETS) as f:
+    with open(PRESETS, encoding='utf-8') as f:
         presets = json.load(f)
     try:
-        with open(CONFIG) as f:
+        with open(CONFIG, encoding='utf-8') as f:
             chosen = json.load(f)['sources']
     except Exception:
         chosen = presets['default']
@@ -371,7 +401,7 @@ def chosen_sources():
 def light_mode():
     """True when the installer set this TV up for little memory (fewer home rows)."""
     try:
-        with open(CONFIG) as f:
+        with open(CONFIG, encoding='utf-8') as f:
             return bool(json.load(f).get('light'))
     except Exception:
         return False
@@ -547,7 +577,7 @@ def switch_skin():
 # -------------------------------------------------------------------- main
 
 def setup():
-    with open(os.path.join(PAYLOAD, 'manifest.json')) as f:
+    with open(os.path.join(PAYLOAD, 'manifest.json'), encoding='utf-8') as f:
         manifest = json.load(f)
     state = load_state()
     kit = manifest['version']
@@ -607,6 +637,12 @@ def setup():
         while not monitor.abortRequested() and not xbmc.getCondVisibility('Window.IsActive(home)'):
             monitor.waitForAbort(1)
         monitor.waitForAbort(3)
+        if xbmc.getSkinDir() != SKIN:
+            for sid, value in skip_wizard().items():
+                try:
+                    rpc('Settings.SetSettingValue', setting=sid, value=value)
+                except Exception as e:
+                    log('could not set %s: %s' % (sid, e), xbmc.LOGWARNING)
         if switch_skin():
             state['skin_switched'] = True
             save_state(state)
