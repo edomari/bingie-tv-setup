@@ -20,7 +20,7 @@ only thing done on the TV itself is turning on debugging. In about 10 minutes th
 - **Kodi 21** (installed if missing: official APK, checked with SHA-256);
 - **Stream4Me**, with its file source (`https://stream4me.github.io/repo/`), already configured;
 - the **Bingie** skin with all its dependencies, built around the channels you pick, in the order you pick:
-  - rows on Home and in the Movies and TV Shows hubs;
+  - rows on Home and in the Movies and TV Shows hubs, only from the channels you pick (Bingie's own Trakt and IMDb rows are left out: without a video library they open nothing);
   - "Continue watching";
   - an entry per channel in the side menu;
   - a results row per channel in search;

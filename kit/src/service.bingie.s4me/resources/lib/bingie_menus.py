@@ -47,12 +47,6 @@ def shortcut(label, action, icon='', default_id=None):
             % (escape(label), d, escape(icon), escape(action)))
 
 
-def defaults(prefix, n):
-    # keep Bingie's own default rows (resolved by the skin at runtime)
-    names = ['%s%s' % (prefix, i if i else '') for i in range(n)]
-    return [shortcut('$VAR[Def%sName]' % x, '$VAR[Def%sContent]' % x) for x in names]
-
-
 def doc(items):
     return '<?xml version="1.0" encoding="utf-8"?>\n<shortcuts>\n%s</shortcuts>\n' % ''.join(items)
 
@@ -77,10 +71,12 @@ def menus(presets, chosen, light=False, live_rows=()):
         home.append(shortcut(LIVE_LABEL, LIVE))
         home += [shortcut(label, path) for label, path in live_rows]
 
+    # Only rows that play: Bingie's own default rows (Trakt trending and popular, IMDb top rated)
+    # come from TMDb and open nothing without a library, so they are left out
     files = {
-        'skin.bingie-10000-1.DATA.xml': doc([shortcut(CONTINUE_LABEL, CONTINUE)] + home + defaults('Widget', 6)),
-        'skin.bingie-moviehub.DATA.xml': doc(hub('movie') + defaults('MovieHub', 3)),
-        'skin.bingie-tvshowhub.DATA.xml': doc([shortcut(CONTINUE_LABEL, CONTINUE)] + hub('tv') + defaults('TVShowHub', 3)),
+        'skin.bingie-10000-1.DATA.xml': doc([shortcut(CONTINUE_LABEL, CONTINUE)] + home),
+        'skin.bingie-moviehub.DATA.xml': doc(hub('movie')),
+        'skin.bingie-tvshowhub.DATA.xml': doc([shortcut(CONTINUE_LABEL, CONTINUE)] + hub('tv')),
     }
 
     # Side menu: Bingie's entries + one entry per source opening the full channel

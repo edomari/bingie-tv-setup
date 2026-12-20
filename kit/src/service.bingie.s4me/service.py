@@ -584,18 +584,32 @@ def install_iptv():
                 notify('Live TV ready: the channels appear in a few minutes', 8000)
                 return True
             monitor.waitForAbort(1)
-    log('installing %s' % IPTV)
-    xbmc.executebuiltin('InstallAddon(%s)' % IPTV)
+    # A Kodi started for the first time may not have read its repository yet: if the add-on
+    # is not found, have Kodi refresh the repository and ask again
     asked = False
-    deadline = time.time() + 30
-    while time.time() < deadline and not monitor.abortRequested():
-        if xbmc.getCondVisibility('Window.IsActive(yesnodialog)'):
-            xbmc.sleep(300)
-            xbmc.executebuiltin('SendClick(yesnodialog,11)')
-            asked = True
+    for attempt in range(4):
+        if attempt:
+            log('%s not found yet: refreshing the repositories' % IPTV)
+            xbmc.executebuiltin('UpdateAddonRepos')
+            monitor.waitForAbort(45)
+        if monitor.abortRequested():
+            return False
+        log('installing %s' % IPTV)
+        xbmc.executebuiltin('InstallAddon(%s)' % IPTV)
+        deadline = time.time() + 30
+        while time.time() < deadline and not monitor.abortRequested():
+            if xbmc.getCondVisibility('Window.IsActive(yesnodialog)'):
+                xbmc.sleep(300)
+                xbmc.executebuiltin('SendClick(yesnodialog,11)')
+                asked = True
+                break
+            if xbmc.getCondVisibility('System.HasAddon(%s)' % IPTV):
+                asked = True
+                break
+            xbmc.sleep(100)
+        if asked:
             break
-        xbmc.sleep(100)
-    if not asked and not xbmc.getCondVisibility('System.HasAddon(%s)' % IPTV):
+    if not asked:
         log('%s is not in the repositories of this Kodi' % IPTV, xbmc.LOGWARNING)
         return False
     deadline = time.time() + 300               # download with its inputstream dependency
