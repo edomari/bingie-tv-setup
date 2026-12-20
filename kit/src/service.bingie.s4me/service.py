@@ -261,6 +261,10 @@ def copy_if_missing(src, dst):
 def s4me_templates(chosen):
     """Vega OS: default Stream4Me settings, never over settings the user already has
     (on Android the PC installer does this)."""
+    try:                                 # else Stream4Me's first start logs "ERROR saving file"
+        os.makedirs(os.path.join(S4ME_DATA, 'settings_channels'), exist_ok=True)
+    except OSError as e:
+        log('could not create the Stream4Me settings folder: %s' % e)
     if copy_if_missing(os.path.join(TEMPLATES, 's4me_settings.xml'), os.path.join(S4ME_DATA, 'settings.xml')):
         log('Stream4Me configured')
     if 'streamingcommunity' in chosen:
