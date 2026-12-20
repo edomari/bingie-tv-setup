@@ -8,7 +8,7 @@
     <setting id="player_mode">1</setting>
     <setting id="checklinks_number">5</setting>
     <setting id="videolibrarypath">special://profile/addon_data/plugin.video.s4me/videolibrary/</setting>
-    <setting id="videolibrary_kodi">true</setting>
+    <setting id="videolibrary_kodi">false</setting>
     <setting id="next_ep">1</setting>
     <setting id="next_ep_seconds">40</setting>
     <setting id="watched_setting">80</setting>
