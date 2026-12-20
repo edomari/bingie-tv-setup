@@ -4,13 +4,15 @@
 Pure Python (no Kodi modules): used by the add-on's service on the TV and by
 the PC installer, so both always write the same menus.
 
-    menus(presets, chosen, light=False) -> {file name: xml text}
+    menus(presets, chosen, light=False, live_rows=()) -> {file name: xml text}
 
 presets is the parsed sources.json; chosen is the ordered list of source ids
 (the first one gets the first rows). light (TVs with little memory): only the
 first home row of each source on the home screen; the hubs keep every row.
 Live sources (with "live" in sources.json) are not Stream4Me channels: together
 they add one "Live TV" row of Kodi's TV channels and a Live TV menu entry.
+live_rows: more (label, path) rows of TV channels after it, e.g. one channel group
+(the service finds the group's path once Kodi has loaded the channels).
 """
 import base64, json  # noqa: E401
 from xml.sax.saxutils import escape
@@ -55,7 +57,7 @@ def doc(items):
     return '<?xml version="1.0" encoding="utf-8"?>\n<shortcuts>\n%s</shortcuts>\n' % ''.join(items)
 
 
-def menus(presets, chosen, light=False):
+def menus(presets, chosen, light=False, live_rows=()):
     srcs = presets['sources']
     live = [s for s in chosen if s in srcs and srcs[s].get('live')]
     chosen = [s for s in chosen if s in srcs and not srcs[s].get('live')]
@@ -73,6 +75,7 @@ def menus(presets, chosen, light=False):
         home += [row(s, by_id[i]) for i in (ids[:1] if light else ids)]
     if live:
         home.append(shortcut(LIVE_LABEL, LIVE))
+        home += [shortcut(label, path) for label, path in live_rows]
 
     files = {
         'skin.bingie-10000-1.DATA.xml': doc([shortcut(CONTINUE_LABEL, CONTINUE)] + home + defaults('Widget', 6)),

@@ -46,12 +46,15 @@ only thing done on the TV itself is turning on debugging. In about 10 minutes th
 | La7 | TV programmes, Movies |
 | Pluto TV | On demand |
 | Discovery+ | Programmes |
-| Live TV: Italy, United Kingdom, United States, France, Germany, Spain | A "Live TV" row and menu entry |
+| Live TV: Italy, United Kingdom, United States, France, Germany, Spain | A "Live TV" row, a "Live TV: Sports" row and a menu entry |
 
 The live channels are the free ones collected by [iptv-org](https://github.com/iptv-org/iptv)
 (Rai, Nove, Real Time, Mediaset and local channels for Italy). They play through Kodi's
-IPTV Simple Client, which the setup installs from Kodi's official repository the first time,
-and Kodi reloads the list every day. Channels marked as geo-blocked work only from their
+IPTV Simple Client, which the setup installs from Kodi's official repository the first time.
+The kit downloads the lists again every day and leaves out the pay TV channels that turn up in
+them (Sky, Eurosport, beIN, Canal+, ESPN, HBO and the like): they are not free to watch. The
+"Live TV: Sports" row shows the free sports channels (for Italy Rai Sport, Sportitalia,
+SuperTennis, the clubs' channels and more). Channels marked as geo-blocked work only from their
 own country. Live TV is not available on Fire TV sticks with Vega OS: Kodi's repository has
 no IPTV Simple Client for them.
 

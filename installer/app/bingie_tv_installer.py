@@ -1463,6 +1463,7 @@ def step_install(adb, chosen):
 
     # default Stream4Me settings; never over a configuration the user already has
     s4d = '%s/userdata/addon_data/%s' % (adb.home, S4ME)
+    adb.mkdir(s4d + '/settings_channels')   # else Stream4Me's first start logs "ERROR saving file"
     if push_if_missing(adb, os.path.join(TEMPLATES, 's4me_settings.xml'), s4d + '/settings.xml'):
         ok('Stream4Me configured')
     else:
