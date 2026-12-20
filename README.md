@@ -115,8 +115,7 @@ Kodi's settings stay in its usual folder: `~/Library/Application Support/Kodi` o
    on the same network) or takes its IP address. The first time, accept the
    "Allow debugging?" prompt on the TV.
 4. **Install.** Everything else is automatic, about 10 minutes.
-5. **On the TV**, the first time Bingie opens: *Set recommended options*, then
-   *Get started with Bingie*.
+5. **Watch.** Bingie opens on its Home screen, already set up.
 
 <table>
   <tr>

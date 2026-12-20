@@ -755,13 +755,18 @@ def source_names(payload, chosen):
     return [srcs[s]['name'] for s in chosen if s in srcs]
 
 
-def build_menus(stage, payload, chosen, light=False):
-    """Bingie's menu files, made by the kit's own generator (same as the service on the TV)."""
+def kit_module(stage, name):
+    """One of the kit's own pure Python modules (the service on the TV uses the same code)."""
     import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        'bingie_menus', os.path.join(stage, KIT, 'resources', 'lib', 'bingie_menus.py'))
+    spec = importlib.util.spec_from_file_location(name, os.path.join(stage, KIT, 'resources', 'lib', name + '.py'))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    return mod
+
+
+def build_menus(stage, payload, chosen, light=False):
+    """Bingie's menu files, made by the kit's own generator."""
+    mod = kit_module(stage, 'bingie_menus')
     with open(os.path.join(payload, 'sources.json')) as f:
         presets = json.load(f)
     try:
@@ -1414,10 +1419,28 @@ def step_install(adb, chosen):
     shutil.rmtree(tmp, ignore_errors=True)
     ok('Menus written for: %s' % ', '.join(source_names(payload, chosen)))
 
+    # Bingie's first-run wizard: marked as done, unless the user already went through it
+    skin = kit_module(stage, 'bingie_skin')
+    skipped = []
+
+    def skip_wizard(text):
+        new = skin.skip_wizard(text)
+        if new != text:
+            skipped.append(True)
+        return new
+    skindata = '%s/userdata/addon_data/%s' % (adb.home, SKIN)
+    adb.mkdir(skindata)
+    edit_remote(adb, skindata + '/settings.xml', skip_wizard)
+    if skipped:
+        ok('Bingie\'s first-run questions answered')
+
     # Kodi settings: unknown sources on; skin only on a first
     # install, so a user who later picks another skin keeps it
     def gui(text):
         text = set_setting(text, 'addons.unknownsources', 'true')
+        if skipped:                                # what the wizard would have set
+            for sid, value in skin.kodi_options(tv=not isinstance(adb, LocalKodi)).items():
+                text = set_setting(text, sid, 'true' if value else 'false')
         if light and not had_bingie:
             # no button sounds and no RSS ticker: both stay loaded in memory
             text = set_setting(text, 'lookandfeel.soundskin', '')
@@ -1493,8 +1516,7 @@ def finale(done, backup, names, here=False):
         say(' Usually closing and reopening Kodi%s is enough.' % ('' if here else ' on the TV'), 'y')
     say('═' * 64, 'c')
     bullets([
-        '%s the first time Bingie opens it shows a setup wizard:' % ('In Kodi,' if here else 'On the TV,'),
-        '  choose "Set recommended options", then "Get started with Bingie".',
+        'Bingie is ready to use%s.' % (' in Kodi' if here else ' on the TV'),
         'Home has rows from: %s.' % ', '.join(names) if names else
         'Home has rows from the channels Kodi already had (the default ones on a first install).',
         '  "Continue watching" appears after the first movie or episode.',

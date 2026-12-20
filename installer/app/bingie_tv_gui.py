@@ -1015,9 +1015,7 @@ class FinishPage(Page):
         text = ('Bingie is installed %s.\n\n' % where if res == 'ok' else
                 'Everything was copied, but Kodi did not confirm the end of the setup. '
                 'Usually closing and opening Kodi%s is enough.\n\n' % ('' if here else ' on the TV'))
-        text += ('The first time Bingie opens, it shows a short wizard: choose "Set recommended options", '
-                 'then "Get started with Bingie".\n\n'
-                 'Home has rows from %s. "Continue watching" appears after the first movie or episode.\n\n'
+        text += ('Home has rows from %s. "Continue watching" appears after the first movie or episode.\n\n'
                  'To change the channels, run Setup again.' % names)
         if not here:
             text += ' For safety you can now turn "USB debugging" off on the TV.'
