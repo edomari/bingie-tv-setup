@@ -22,7 +22,7 @@ this add-on ships inside the Kodi package itself, with Stream4Me in
 resources/payload/s4me/, and while the PC installer runs it offers the chosen
 sources at INSTALLER_URL (adb reverse); they are copied to the profile folder here.
 """
-import hashlib, json, os, shutil, threading, time, zipfile  # noqa: E401
+import hashlib, json, os, re, shutil, threading, time, zipfile  # noqa: E401
 
 import xbmc, xbmcaddon, xbmcgui, xbmcvfs
 
@@ -428,7 +428,7 @@ def write_menus(state, force=False):
     written = state.get('menus', {})
     changed = False
     light = light_mode()
-    for fn, text in sorted(bingie_menus.menus(presets, chosen, light).items()):
+    for fn, text in sorted(bingie_menus.menus(presets, chosen, light, state.get('live_rows', [])).items()):
         dst = os.path.join(SSC_DIR, fn)
         cur = md5(dst)
         if not force and cur is not None and cur != written.get(fn) and fn in written:
@@ -461,14 +461,76 @@ def live_sources():
     return [(s, presets['sources'][s]) for s in chosen if presets['sources'][s].get('live')]
 
 
-def instance_xml(n, name, url):
+# Pay TV channels that turn up in iptv-org's lists although they are not free to watch:
+# they are left out. Their free siblings (Sky TG24, the DAZN and Pluto TV FAST channels) stay.
+PAY_TV = re.compile(
+    r'^(sky (?!tg ?24)|eurosport|bein|bt sport|tnt sports?\b|premier sports|canal\+|espn|viaplay|'
+    r'movistar|m\+ |fox sports|nba tv|nfl network|nhl network|mlb network|setanta|hbo|cinemax|'
+    r'showtime|starz|mgm\+|dazn [0-9]|dazn$|dazn bundesliga|dazn laliga)',
+    re.I)
+PLAYLIST_AGE = 20 * 3600                    # download the lists again after 20 hours
+
+
+def free_channels(text):
+    """The playlist without the pay TV channels. Returns (text, kept, dropped)."""
+    out, block, kept, dropped = [], [], 0, 0
+    for line in text.splitlines():
+        if line.startswith('#EXTM3U'):
+            out.append(line)
+        elif line.startswith('#EXTINF'):
+            block = [line]
+        elif block and line.startswith('#'):
+            block.append(line)
+        elif block and line.strip():
+            name = block[0].rsplit(',', 1)[-1].strip()
+            if PAY_TV.match(name):
+                dropped += 1
+            else:
+                out += block + [line]
+                kept += 1
+            block = []
+    return '\n'.join(out) + '\n', kept, dropped
+
+
+def playlist_file(sid):
+    return os.path.join(IPTV_DATA, '%s.m3u' % sid)
+
+
+def refresh_playlist(sid, url):
+    """Keep a filtered copy of a live source's playlist next to IPTV Simple's settings.
+    False if there is none (the first download failed)."""
+    dst = playlist_file(sid)
+    try:
+        if time.time() - os.path.getmtime(dst) < PLAYLIST_AGE:
+            return True
+    except OSError:
+        pass
+    import urllib.request
+    try:
+        req = urllib.request.Request(url, headers={'User-Agent': 'Kodi'})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            text = r.read().decode('utf-8', 'replace')
+        text, kept, dropped = free_channels(text)
+        if not kept:
+            raise ValueError('no channels')
+        os.makedirs(IPTV_DATA, exist_ok=True)
+        with open(dst + '.tmp', 'w', encoding='utf-8') as f:
+            f.write(text)
+        os.replace(dst + '.tmp', dst)
+        log('live TV %s: %d channels, %d pay TV channels left out' % (sid, kept, dropped))
+    except Exception as e:
+        log('live TV %s: playlist not updated (%s)' % (sid, e), xbmc.LOGWARNING)
+    return os.path.exists(dst)
+
+
+def instance_xml(n, name, path):
     """IPTV Simple Client settings for one playlist (Kodi 20+ add-on instances)."""
     from xml.sax.saxutils import escape
     values = [
         ('kodi_addon_instance_name', name),
         ('kodi_addon_instance_enabled', 'true'),
-        ('m3uPathType', '1'),                  # remote playlist
-        ('m3uUrl', url),
+        ('m3uPathType', '0'),                  # local playlist: our filtered copy
+        ('m3uPath', path),
         ('m3uCache', 'true'),
         ('m3uRefreshMode', '2'),               # reload once a day...
         ('m3uRefreshHour', '4'),               # ...at 4 in the morning
@@ -483,13 +545,14 @@ def write_live(state, live):
     os.makedirs(IPTV_DATA, exist_ok=True)
     for n, (sid, src) in enumerate(live, 1):
         with open(os.path.join(IPTV_DATA, 'instance-settings-%d.xml' % n), 'w', encoding='utf-8') as f:
-            f.write(instance_xml(n, src['name'].split(': ', 1)[-1], src['live']['m3u']))
+            f.write(instance_xml(n, src['name'].split(': ', 1)[-1], playlist_file(sid)))
     for n in range(len(live) + 1, len(state.get('live', [])) + 1):
         try:
             os.remove(os.path.join(IPTV_DATA, 'instance-settings-%d.xml' % n))
         except OSError:
             pass
     state['live'] = [sid for sid, _ in live]
+    state['live_local'] = True
     log('live TV playlists: %s' % (', '.join(state['live']) or 'none'))
 
 
@@ -546,13 +609,87 @@ def install_iptv():
     return False
 
 
+def group_path(label, wait=180):
+    """The path of one of the TV channel groups once Kodi has loaded the channels:
+    pvr://channels/tv/<group>@<client id>/. The client id is Kodi's own, kept in its TV database
+    (JSON-RPC does not list pvr:// folders)."""
+    import glob, sqlite3
+    from urllib.parse import quote
+    deadline = time.time() + wait
+    while time.time() < deadline and not monitor.abortRequested():
+        dbs = sorted(glob.glob(xbmcvfs.translatePath('special://database/TV*.db')),
+                     key=lambda p: int(re.sub(r'\D', '', os.path.basename(p)) or 0))
+        if dbs:
+            try:
+                con = sqlite3.connect('file:%s?mode=ro' % dbs[-1], uri=True, timeout=5)
+                try:
+                    row = con.execute('SELECT sName, iClientId FROM channelgroups WHERE bIsRadio = 0 '
+                                      'AND iClientId > 0 AND lower(sName) = lower(?) LIMIT 1', (label,)).fetchone()
+                finally:
+                    con.close()
+                if row:
+                    return 'pvr://channels/tv/%s@%d/' % (quote(row[0]), row[1])
+            except Exception as e:
+                log('channel groups: %s' % e)
+        monitor.waitForAbort(5)
+    return None
+
+
+SPORT_GROUP, SPORT_LABEL = 'Sports', 'Live TV: Sports'
+BUILD_MENUS = ('RunScript(script.skinshortcuts,type=buildxml&mainmenuID=900&levels=1&group=mainmenu|powermenu|'
+               'searchmenu|tmdbsearchmenu|moviehub|tvshowhub|newhub|musichub|customhub|somethinghub|mylisthub)')
+
+
+def in_home_menu(text):
+    try:
+        with open(os.path.join(SSC_DIR, 'skin.bingie-10000-1.DATA.xml'), encoding='utf-8') as f:
+            return text in f.read()
+    except OSError:
+        return False
+
+
+def wait_menu_build(limit=120):
+    """Wait while Skin Shortcuts is building Bingie's menus (it ignores a second request meanwhile)."""
+    deadline = time.time() + limit
+    while time.time() < deadline and not monitor.abortRequested() and \
+            xbmc.getInfoLabel('Window(Home).Property(skinshortcuts-isrunning)') == 'True':
+        monitor.waitForAbort(1)
+
+
+def sport_row(state):
+    """A home row with the free sports channels (the playlists' "Sports" group)."""
+    path = group_path(SPORT_GROUP)
+    rows = [[SPORT_LABEL, path]] if path else []
+    if not path and state.get('live_rows'):
+        return                                  # the channels not loaded yet this time: keep the row
+    if rows == state.get('live_rows', []) and all(in_home_menu(p) for _, p in rows):
+        return                                  # unchanged (the PC installer writes menus without it)
+    wait_menu_build()                           # a build running now would miss the new row
+    state['live_rows'] = rows
+    write_menus(state, force=True)
+    drop_menu_hash()
+    save_state(state)
+    log('home row %s: %s' % (SPORT_LABEL, path))
+    if xbmc.getSkinDir() == SKIN:                # Bingie builds its menus only when it starts: ask now
+        xbmc.executebuiltin(BUILD_MENUS)
+
+
 def setup_live(state):
     live = live_sources()
-    if [sid for sid, _ in live] != state.get('live', []):
+    live = [(sid, src) for sid, src in live if refresh_playlist(sid, src['live']['m3u'])]
+    if [sid for sid, _ in live] != state.get('live', []) or (live and not state.get('live_local')):
         write_live(state, live)
         save_state(state)
-    if live and not install_iptv():
+    if not live:
+        if state.get('live_rows'):
+            state['live_rows'] = []
+            write_menus(state, force=True)
+            save_state(state)
+        return
+    if not install_iptv():
         notify('Live TV: install "PVR IPTV Simple Client" from Kodi\'s add-ons', 10000)
+        return
+    sport_row(state)
 
 
 # -------------------------------------------------------------------- skin
