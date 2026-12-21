@@ -38,6 +38,7 @@ CONTINUE = (s4me({'channel': MODULE, 'action': 'widget', 'row': 'continue'}) + R
 CONTINUE_LABEL = 'Continue watching'
 LIVE = 'pvr://channels/tv/*'              # every TV channel of every PVR add-on
 LIVE_LABEL = 'Live TV'
+SEARCH_FIRST = 'streamingcommunity'       # when chosen, the search window shows only its results
 
 
 def shortcut(label, action, icon='', default_id=None):
@@ -97,11 +98,13 @@ def menus(presets, chosen, light=False, live_rows=()):
     ]
     files['skin.bingie-mainmenu.DATA.xml'] = doc(side)
 
-    # Search window: one results row per source (Bingie appends the typed term), then the library
-    files['skin.bingie-searchmenu.DATA.xml'] = doc(
-        [shortcut(srcs[s]['name'], s4me({'channel': MODULE, 'action': 'search_row', 'source': s}) + '&text=')
-         for s in chosen]
-        + [shortcut('$LOCALIZE[342]', 'DefaultSearch-Movies'),
-           shortcut('$LOCALIZE[31566]', 'DefaultSearch-TvShows'),
-           shortcut('$LOCALIZE[20360]', 'DefaultSearch-Episodes')])
+    # Search window: results only from the sources (Bingie appends the typed term). With
+    # StreamingCommunity chosen, only its row: the other sources' search results are poor.
+    # Bingie shows searchmenu when Kodi's library has films or series and tmdbsearchmenu (TMDb
+    # results by default, which open nothing) when it has none: both get the same rows.
+    searched = [SEARCH_FIRST] if SEARCH_FIRST in chosen else chosen
+    search = doc([shortcut(srcs[s]['name'], s4me({'channel': MODULE, 'action': 'search_row', 'source': s}) + '&text=')
+                  for s in searched])
+    files['skin.bingie-searchmenu.DATA.xml'] = search
+    files['skin.bingie-tmdbsearchmenu.DATA.xml'] = search
     return files

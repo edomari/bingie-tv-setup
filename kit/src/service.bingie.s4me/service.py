@@ -9,6 +9,10 @@ On each Kodi start:
     bingie_sources.json in Stream4Me up to date (an S4Me reinstall would drop
     them; bingie_s4me itself re-applies its small patches), and rewrite the
     menus when the chosen sources change;
+  * every start: the "Next episode" button in Bingie's player menu and a keymap
+    (Up during a video opens that menu at its top row);
+  * InputStream Adaptive missing: install it from Kodi's official repository
+    (StreamingCommunity's streams need it), once the home screen is up;
   * live TV sources chosen: write one IPTV Simple Client instance per
     playlist, then install pvr.iptvsimple from Kodi's official repository
     (once, when the home screen is up).
@@ -47,6 +51,7 @@ SKIN = 'skin.bingie'
 HOLD = {'script.skinshortcuts': 3}
 monitor = xbmc.Monitor()
 IPTV = 'pvr.iptvsimple'
+ADAPTIVE = 'inputstream.adaptive'
 IPTV_DATA = xbmcvfs.translatePath('special://profile/addon_data/%s/' % IPTV)
 
 
@@ -556,9 +561,10 @@ def write_live(state, live):
     log('live TV playlists: %s' % (', '.join(state['live']) or 'none'))
 
 
-def install_iptv():
-    """Install IPTV Simple Client from Kodi's repository, answering its "install?" question."""
-    if xbmc.getCondVisibility('System.HasAddon(%s)' % IPTV):
+def install_from_repo(aid, bundled_deps=(), done_msg=None):
+    """Install aid from Kodi's repository, answering its "install?" question. Kodi for Windows and
+    macOS (and some Android builds) ship some binary add-ons switched off: those are turned on."""
+    if xbmc.getCondVisibility('System.HasAddon(%s)' % aid):
         return True
     deadline = time.time() + 600               # Bingie's first-run screens may hide home for a while
     while not monitor.abortRequested() and not xbmc.getCondVisibility('Window.IsActive(home)'):
@@ -566,22 +572,28 @@ def install_iptv():
             return False
         monitor.waitForAbort(1)
     monitor.waitForAbort(3)
-    # Kodi for Windows and macOS ships it, switched off: turn it on (with the player it needs)
+
+    def installed():
+        if xbmc.getCondVisibility('System.HasAddon(%s)' % aid):
+            log('%s installed' % aid)
+            if done_msg:
+                notify(done_msg, 8000)
+            return True
+        return False
+
     try:
-        rpc('Addons.GetAddonDetails', addonid=IPTV, properties=['enabled'])
+        rpc('Addons.GetAddonDetails', addonid=aid, properties=['enabled'])
         bundled = True
     except Exception:
         bundled = False
     if bundled:
-        for aid in ('inputstream.ffmpegdirect', IPTV):
+        for dep in tuple(bundled_deps) + (aid,):
             try:
-                rpc('Addons.SetAddonEnabled', addonid=aid, enabled=True)
+                rpc('Addons.SetAddonEnabled', addonid=dep, enabled=True)
             except Exception as e:
-                log('enable %s: %s' % (aid, e))
+                log('enable %s: %s' % (dep, e))
         for _ in range(20):
-            if xbmc.getCondVisibility('System.HasAddon(%s)' % IPTV):
-                log('%s enabled' % IPTV)
-                notify('Live TV ready: the channels appear in a few minutes', 8000)
+            if installed():
                 return True
             monitor.waitForAbort(1)
     # A Kodi started for the first time may not have read its repository yet: if the add-on
@@ -589,13 +601,13 @@ def install_iptv():
     asked = False
     for attempt in range(4):
         if attempt:
-            log('%s not found yet: refreshing the repositories' % IPTV)
+            log('%s not found yet: refreshing the repositories' % aid)
             xbmc.executebuiltin('UpdateAddonRepos')
             monitor.waitForAbort(45)
         if monitor.abortRequested():
             return False
-        log('installing %s' % IPTV)
-        xbmc.executebuiltin('InstallAddon(%s)' % IPTV)
+        log('installing %s' % aid)
+        xbmc.executebuiltin('InstallAddon(%s)' % aid)
         deadline = time.time() + 30
         while time.time() < deadline and not monitor.abortRequested():
             if xbmc.getCondVisibility('Window.IsActive(yesnodialog)'):
@@ -603,24 +615,34 @@ def install_iptv():
                 xbmc.executebuiltin('SendClick(yesnodialog,11)')
                 asked = True
                 break
-            if xbmc.getCondVisibility('System.HasAddon(%s)' % IPTV):
+            if xbmc.getCondVisibility('System.HasAddon(%s)' % aid):
                 asked = True
                 break
             xbmc.sleep(100)
         if asked:
             break
     if not asked:
-        log('%s is not in the repositories of this Kodi' % IPTV, xbmc.LOGWARNING)
+        log('%s is not in the repositories of this Kodi' % aid, xbmc.LOGWARNING)
         return False
-    deadline = time.time() + 300               # download with its inputstream dependency
+    deadline = time.time() + 300               # download, with its dependencies
     while time.time() < deadline and not monitor.abortRequested():
-        if xbmc.getCondVisibility('System.HasAddon(%s)' % IPTV):
-            log('%s installed' % IPTV)
-            notify('Live TV ready: the channels appear in a few minutes', 8000)
+        if installed():
             return True
         monitor.waitForAbort(2)
-    log('%s not installed' % IPTV, xbmc.LOGWARNING)
+    log('%s not installed' % aid, xbmc.LOGWARNING)
     return False
+
+
+def install_iptv():
+    """IPTV Simple Client, for live TV (with the player it needs)."""
+    return install_from_repo(IPTV, ('inputstream.ffmpegdirect',),
+                             'Live TV ready: the channels appear in a few minutes')
+
+
+def install_adaptive():
+    """InputStream Adaptive: StreamingCommunity's streams (HLS) play only through it; without it
+    Kodi stops at the first video with "Add-on required"."""
+    return install_from_repo(ADAPTIVE)
 
 
 def group_path(label, wait=180):
@@ -708,6 +730,57 @@ def setup_live(state):
 
 # -------------------------------------------------------------------- skin
 
+def patch_osd():
+    """Add the "Next episode" button to Bingie's player menu. True if the file changed."""
+    import sys
+    sys.path.insert(0, os.path.join(HERE, 'resources', 'lib'))
+    import bingie_osd
+    path = os.path.join(ADDONS_DIR, SKIN, '1080i', 'IncludesOSD.xml')
+    try:
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+        new = bingie_osd.patch(text)
+        if new == text:
+            if bingie_osd.MARK not in text:
+                log('player menu: anchor not found, no "Next episode" button', xbmc.LOGWARNING)
+            return False
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(new)
+        os.replace(tmp, path)
+        log('player menu: "Next episode" button added')
+        return True
+    except OSError as e:
+        log('player menu not patched: %s' % e, xbmc.LOGWARNING)
+        return False
+
+
+KEYMAP = xbmcvfs.translatePath('special://profile/keymaps/bingie_s4me.xml')
+
+
+def write_keymap():
+    """Up during a video: open the player menu at its top row (resources/lib/osd_up.py) instead of
+    jumping 10 minutes ahead. Android remotes send keyboard keys; the rest send remote keys."""
+    run = 'RunScript(%s)' % os.path.join(HERE, 'resources', 'lib', 'osd_up.py')
+    text = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!-- written by service.bingie.s4me: Up during a video opens the player menu -->\n'
+            '<keymap>\n  <FullscreenVideo>\n'
+            '    <keyboard><up>%s</up></keyboard>\n'
+            '    <remote><up>%s</up></remote>\n'
+            '  </FullscreenVideo>\n</keymap>\n') % (run, run)
+    try:
+        with open(KEYMAP, encoding='utf-8') as f:
+            if f.read() == text:
+                return
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(KEYMAP), exist_ok=True)
+    with open(KEYMAP, 'w', encoding='utf-8') as f:
+        f.write(text)
+    xbmc.executebuiltin('Action(reloadkeymaps)')
+    log('keymap written: Up opens the player menu')
+
+
 def switch_skin():
     if xbmc.getSkinDir() == SKIN:
         return True
@@ -776,6 +849,13 @@ def setup():
     if state.get('kit') == kit:
         keep_held(manifest, state)
 
+    # Bingie updated or just installed: put the button back. A skin that is already showing
+    # reads the file again only on a reload (on the first run Bingie's menu build reloads it,
+    # or the Vega OS restart below loads it).
+    write_keymap()
+    if patch_osd() and state.get('skin_switched') and xbmc.getSkinDir() == SKIN:
+        xbmc.executebuiltin('ReloadSkin()')
+
     if unpacked and os.path.exists(S4ME_ZIP) and restart_into_bingie(state):
         log('the PC installer restarts Kodi')
         monitor.waitForAbort(30)
@@ -809,6 +889,7 @@ def setup():
             notify('Select Bingie in Settings > Interface > Skin', 10000)
 
     tell_installer('done')
+    install_adaptive()
     setup_live(state)
 
 

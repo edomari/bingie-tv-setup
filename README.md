@@ -19,11 +19,14 @@ only thing done on the TV itself is turning on debugging. In about 10 minutes th
 
 - **Kodi 21** (installed if missing: official APK, checked with SHA-256);
 - **Stream4Me**, with its file source (`https://stream4me.github.io/repo/`), already configured;
+- **InputStream Adaptive** from Kodi's official repository, which StreamingCommunity's videos need (installed by the kit at Kodi's first start, without asking);
 - the **Bingie** skin with all its dependencies, built around the channels you pick, in the order you pick:
   - rows on Home and in the Movies and TV Shows hubs, only from the channels you pick (Bingie's own Trakt and IMDb rows are left out: without a video library they open nothing);
   - "Continue watching";
   - an entry per channel in the side menu;
-  - a results row per channel in search;
+  - search results only from the channels you pick (only StreamingCommunity's when you pick it), not from TMDb;
+  - a "Next episode" button in the player for StreamingCommunity series;
+  - Up during a video opens the player menu at its top row (instead of Kodi's 10-minute jump);
   - episode lists with thumbnails and titles (TMDb).
 
 <table>
@@ -172,8 +175,9 @@ OS: the PC cannot read Kodi's settings there.
 | `installer/build_vega.py` | builds `installer/dist/BingieTV-Kodi-Vega-armv7.vpkg`, Kodi for Vega OS with the kit, Stream4Me and the Stream4Me settings inside (needs the Vega SDK and a Vega build of Kodi; `--upload TAG` attaches it to a release) |
 | `kit/src/service.bingie.s4me/` | Kodi add-on that finishes the setup at start-up and keeps it working after Stream4Me updates |
 | `kit/sources.json` | the channels offered and their rows (each row is a path through the channel's own Stream4Me menus) |
-| `kit/s4me/bingie_s4me.py` | Stream4Me module: rows, search rows and "Continue watching" for any channel |
+| `kit/s4me/bingie_s4me.py` | Stream4Me module: rows, search rows and "Continue watching" for any channel; "Next episode" for StreamingCommunity |
 | `kit/src/service.bingie.s4me/resources/lib/bingie_menus.py` | builds Bingie's Skin Shortcuts menus for the chosen channels (used by the service and the installer) |
+| `kit/src/service.bingie.s4me/resources/lib/bingie_osd.py` | adds the "Next episode" button to Bingie's player menu (the service re-applies it at every Kodi start) |
 | `kit/build_kit.py` | downloads Bingie and its dependencies (md5-checked) and builds `kit/dist/service.bingie.s4me-<ver>.zip` |
 | `vega/` | the source of the Kodi port for Vega OS (a patch on Kodi plus its new files) and its toolchain scripts; see `vega/README.md` |
 | `docs/screenshots/` | the pictures in this README |

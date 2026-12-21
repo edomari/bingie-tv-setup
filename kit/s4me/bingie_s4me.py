@@ -17,6 +17,12 @@
 #    S4Me itself stores the resume point (db['viewed']) and asks to resume.
 #    StreamingCommunity titles open the exact episode (and know the next one);
 #    other channels reopen the title through the channel's search.
+#
+# 4. "Next episode" button in Bingie's player menu (the kit's service adds it
+#    to the skin): when a StreamingCommunity episode starts, the playback monitor
+#    calls playback_started(), which puts a path that plays the next episode in a
+#    home window property; the button runs it:
+#      json = {"channel": "bingie_s4me", "action": "play_next", "title_id": ..., ...}
 # ------------------------------------------------------------
 
 import importlib, json, os, re, sys, threading, time  # noqa: E401
@@ -30,6 +36,8 @@ CONTINUE_MAX = 30
 FINISHED_RATIO = 0.80  # fallback if S4Me's own "watched" mark is missing
 REMOVE_LABEL = 'Remove from Continue watching'
 RELOAD_PROP = 'bingie_s4me_reload'  # widget paths append &reload=$INFO[Window(Home).Property(...)]
+NEXT_PROP = 'bingie_s4me_next'      # the "Next episode" button runs this path (resources/lib/bingie_osd.py)
+NEXT_LABEL_PROP = 'bingie_s4me_next_label'
 NOT_CONTENT = ('search', 'mainlist', 'channel_config', 'setting_channel', 'configuracion', '')
 
 
@@ -154,6 +162,7 @@ def _search(source, text):
 
 def search_row(item):
     """Search one source for item.text (Bingie's search window: path ...&text= + typed term)."""
+    _ensure_hook()
     text = (item.text or '').strip()
     itemlist = []
     if len(text) >= 2:
@@ -289,6 +298,8 @@ def _source_of(item):
 
 def record_progress(item, actual_time, total_time, marked):
     """Called by S4Me's playback monitor when playback ends."""
+    if item.bingie_next:
+        _clear_next(item.bingie_next)
     source = _source_of(item)
     if not source:
         return
@@ -366,6 +377,93 @@ def record_progress(item, actual_time, total_time, marked):
     _save(data)
     _signal_reload()
     logger.info('%s: recorded' % ME, key, entry.get('season'), entry.get('episode'), entry['played'])
+
+
+# ------------------------------------------------------------ "Next episode" button
+
+def _clear_next(only=None):
+    """Hide the button; with only, just if it still plays that path (a newer episode may own it)."""
+    try:
+        import xbmcgui
+        win = xbmcgui.Window(10000)
+        if only is None or win.getProperty(NEXT_PROP) == only:
+            win.clearProperty(NEXT_PROP)
+            win.clearProperty(NEXT_LABEL_PROP)
+    except Exception:
+        pass
+
+
+def _episode_entry(item):
+    """title_id, name, season and episode of a StreamingCommunity episode item, or None."""
+    if item.contentType == 'movie' or _source_of(item) != SC:
+        return None
+    title_id = _title_id(item)
+    il = dict(item.infoLabels or {})
+    name = item.contentSerieName or item.fulltitle or il.get('tvshowtitle') or ''
+    season = item.contentSeason or item.season or il.get('season')
+    episode = item.contentEpisodeNumber or item.episode or il.get('episode')
+    if not title_id or not name or not season or not episode:
+        return None
+    old = _load().get('sc:%s' % title_id, {})
+    return {'title_id': title_id, 'name': name, 'season': int(season), 'episode': int(episode),
+            'slug': old.get('slug'), 'poster': item.contentThumbnail or il.get('poster_path') or old.get('poster') or '',
+            'fanart': item.contentFanart or item.fanart or old.get('fanart') or ''}
+
+
+def playback_started(item):
+    """Called by S4Me's playback monitor once playback runs: offer the next episode, if any."""
+    _clear_next()
+    try:
+        entry = _episode_entry(item)
+        nxt = _next_episode(entry) if entry else None
+    except Exception:
+        import traceback
+        logger.error(traceback.format_exc())
+        return
+    if not nxt:
+        return
+    path = 'plugin://plugin.video.s4me/?' + Item(
+        channel=ME, action='play_next', title_id=entry['title_id'], slug=entry['slug'], name=entry['name'],
+        season=nxt['season'], episode=nxt['episode'], episode_id=nxt['episode_id'], ep_title=nxt['ep_title'],
+        ep_thumb=nxt['ep_thumb'], poster=entry['poster'], fanart=entry['fanart']).tourl()
+    label = '%sx%02d' % (nxt['season'], nxt['episode']) + (' · ' + nxt['ep_title'] if nxt['ep_title'] else '')
+    import xbmc, xbmcgui  # noqa: E401
+    if not xbmc.Player().isPlaying():
+        return                                 # stopped while we looked it up
+    win = xbmcgui.Window(10000)
+    win.setProperty(NEXT_LABEL_PROP, label)
+    win.setProperty(NEXT_PROP, path)
+    item.bingie_next = path                    # record_progress hides the button when this one ends
+    logger.info('%s: next episode %s' % (ME, label))
+
+
+def play_next(item):
+    """The "Next episode" button: stop this episode, then play the next one."""
+    import xbmc
+    _clear_next()
+    se = '%sx%02d' % (item.season, item.episode)
+    it = Item(channel=SC, action='findvideos', contentType='episode',
+              url='%s/it/iframe/%s?episode_id=%s' % (_sc_host(), item.title_id, item.episode_id),
+              title='%s · %s' % (item.name, se), fulltitle=item.name, show=item.name,
+              contentSerieName=item.name, contentSeason=item.season, contentEpisodeNumber=item.episode,
+              season=item.season, episode=item.episode, plot='',
+              contentThumbnail=item.poster, contentFanart=item.fanart)
+    it.infoLabels = {'mediatype': 'episode', 'season': item.season, 'episode': item.episode,
+                     'tvshowtitle': item.name, 'title': item.ep_title or se}
+    it.thumbnail = item.ep_thumb or item.poster or ''
+    it.fanart = item.fanart or ''
+    player = xbmc.Player()
+    if player.isPlaying():
+        # stop first: S4Me's monitor of this episode then saves where it stopped
+        # ("Continue watching") and does not follow the next one
+        player.stop()
+        for _ in range(50):
+            if not player.isPlaying():
+                break
+            xbmc.sleep(200)
+        xbmc.sleep(1500)
+    from platformcode import launcher
+    launcher.run(it)
 
 
 # ------------------------------------------------------------ continue watching: the row
@@ -478,6 +576,17 @@ HOOK_CODE = ('        ' + HOOK_MARK + '\n'
              '        except Exception:\n'
              '            import traceback\n'
              '            logger.error(traceback.format_exc())\n')
+# when playback runs: the "Next episode" button
+START_MARK = '# bingie_s4me start hook'
+START_ANCHOR = ('        while not platformtools.is_playing() and time.time() < time_limit:\n'
+                '            time.sleep(1)\n')
+START_CODE = ('        ' + START_MARK + '\n'
+              '        try:\n'
+              '            from channels import bingie_s4me\n'
+              '            bingie_s4me.playback_started(item)\n'
+              '        except Exception:\n'
+              '            import traceback\n'
+              '            logger.error(traceback.format_exc())\n')
 # the hook of the earlier StreamingCommunity-only version (channels/bingie_sc.py)
 OLD_HOOK_CODE = HOOK_CODE.replace('bingie_s4me', 'bingie_sc')
 EPISODES_OLD = "        return 'episode', 'tvshows'\n"
@@ -488,12 +597,19 @@ def _patch(path, src):
     """Return the patched source of one S4Me file (unchanged if nothing to do)."""
     name = os.path.basename(path)
     if name == 'xbmc_videolibrary.py':
-        if HOOK_MARK in src:
-            return src
-        if OLD_HOOK_CODE in src:
-            return src.replace(OLD_HOOK_CODE, HOOK_CODE)
-        if src.count(HOOK_ANCHOR) == 1:
-            return src.replace(HOOK_ANCHOR, HOOK_ANCHOR + HOOK_CODE)
+        if HOOK_MARK not in src:
+            if OLD_HOOK_CODE in src:
+                src = src.replace(OLD_HOOK_CODE, HOOK_CODE)
+            elif src.count(HOOK_ANCHOR) == 1:
+                src = src.replace(HOOK_ANCHOR, HOOK_ANCHOR + HOOK_CODE)
+            else:
+                logger.error('%s: playback hook anchor not found in %s' % (ME, path))
+        if START_MARK not in src:
+            if src.count(START_ANCHOR) == 1:
+                src = src.replace(START_ANCHOR, START_ANCHOR + START_CODE)
+            else:
+                logger.error('%s: start hook anchor not found in %s' % (ME, path))
+        return src
     elif name == 'platformtools.py':
         if "'episode', 'episodes'" in src:      # ours, or the earlier version's
             return src
