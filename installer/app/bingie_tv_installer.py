@@ -26,8 +26,8 @@ Uses only the Python standard library (3.8+). Usually started through the setup
 wizard (bingie_tv_gui.py, also BingieTV-Setup.exe / the macOS app / the Linux
 program); run directly, it is the terminal version.
 """
-import datetime, hashlib, io, json, os, platform, re, shutil, socket, sqlite3  # noqa: E401
-import stat, subprocess, sys, tarfile, tempfile, threading, time, urllib.request, zipfile  # noqa: E401
+import datetime, hashlib, html, io, json, os, platform, re, shutil, socket, sqlite3  # noqa: E401
+import ssl, stat, struct, subprocess, sys, tarfile, tempfile, threading, time, urllib.request, zipfile  # noqa: E401
 
 FROZEN = getattr(sys, 'frozen', False)          # BingieTV-Setup.exe / .app (PyInstaller)
 APP_DIR = getattr(sys, '_MEIPASS', '') if FROZEN else os.path.dirname(os.path.abspath(__file__))
@@ -883,6 +883,158 @@ def scan_lan(port=5555):
     return sorted(found, key=lambda x: int(x.rsplit('.', 1)[1]))
 
 
+# The name of a TV found by scan_lan(). adb tells it only after the user has allowed this PC, so
+# it comes from what TVs announce on the network anyway; nothing appears on the TV's screen.
+
+def _http_get(url, timeout=2):
+    ctx = ssl.create_default_context()          # TVs have self-signed certificates
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPSHandler(context=ctx))
+    with opener.open(url, timeout=timeout) as r:
+        return r.read(65536).decode('utf-8', 'replace')
+
+
+def _udp_ask(ip, group, port, packet, seconds=1.5):
+    """Send packet to the TV itself and to the multicast group; yield the TV's answers."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for dest in (ip, group):
+            try:
+                s.sendto(packet, (dest, port))
+            except OSError:
+                pass
+        end = time.time() + seconds
+        while time.time() < end:
+            s.settimeout(max(0.05, end - time.time()))
+            try:
+                data, addr = s.recvfrom(9000)
+            except socket.timeout:
+                return
+            except OSError:                     # Windows: "port unreachable" shows up here
+                continue
+            if addr[0] == ip:
+                yield data
+
+
+def _name_cast(ip):
+    """Google Cast (Android TV, Google TV, Chromecast)."""
+    for base in ('http://%s:8008', 'https://%s:8443'):
+        try:
+            name = json.loads(_http_get(base % ip + '/setup/eureka_info?params=name')).get('name')
+        except Exception:
+            continue
+        if name:
+            return name
+
+
+def _dns_name(data, pos):
+    labels, end = [], None
+    for _ in range(64):                         # a limit: compressed names could loop
+        n = data[pos]
+        if n >= 0xC0:
+            end = end or pos + 2
+            pos = (n & 0x3F) << 8 | data[pos + 1]
+        elif n:
+            labels.append(data[pos + 1:pos + 1 + n].decode('utf-8', 'replace'))
+            pos += n + 1
+        else:
+            return labels, end or pos + 1
+    raise ValueError('bad DNS name')
+
+
+def mdns_name(data):
+    """The device's name in an mDNS answer: Cast's or Fire TV's TXT, else the TV remote service's own name."""
+    _, _, questions, *counts = struct.unpack('>6H', data[:12])
+    pos, remote = 12, None
+    for _ in range(questions):
+        pos = _dns_name(data, pos)[1] + 4
+    for _ in range(sum(counts)):
+        owner, pos = _dns_name(data, pos)
+        kind, _, _, size = struct.unpack('>HHIH', data[pos:pos + 10])
+        pos += 10
+        if kind == 16:                          # TXT
+            txt, i = {}, pos
+            while i < pos + size:
+                k, _, v = data[i + 1:i + 1 + data[i]].decode('utf-8', 'replace').partition('=')
+                txt[k] = v
+                i += 1 + data[i]
+            name = txt.get('fn') if '_googlecast' in owner else txt.get('n') if '_amzn-wplay' in owner else None
+            if name:
+                return name
+        elif kind == 12 and owner[:1] == ['_androidtvremote2']:     # PTR
+            remote = _dns_name(data, pos)[0][0]
+        pos += size
+    return remote
+
+
+def _name_mdns(ip):
+    services = ('_googlecast', '_androidtvremote2', '_amzn-wplay')
+    packet = struct.pack('>6H', 0, 0, len(services), 0, 0, 0)
+    for sv in services:
+        for label in (sv, '_tcp', 'local'):
+            packet += bytes([len(label)]) + label.encode()
+        packet += b'\0' + struct.pack('>HH', 12, 0x8001)    # PTR, answer to this PC only
+    for data in _udp_ask(ip, '224.0.0.251', 5353, packet):
+        try:
+            name = mdns_name(data)
+        except (ValueError, IndexError, struct.error):
+            continue
+        if name:
+            return name
+
+
+def _name_upnp(ip):
+    """UPnP / DIAL (Fire TV and most smart TVs)."""
+    packet = ('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\n'
+              'MX: 1\r\nST: urn:dial-multiscreen-org:service:dial:1\r\n\r\n').encode()
+    for data in _udp_ask(ip, '239.255.255.250', 1900, packet):
+        m = re.search(r'^location:\s*(http://%s[:/]\S*)' % re.escape(ip), data.decode('utf-8', 'replace'), re.I | re.M)
+        if not m:
+            continue
+        try:
+            name = re.search(r'<friendlyName>([^<]+)<', _http_get(m.group(1)))
+        except Exception:
+            continue
+        if name:
+            return html.unescape(name.group(1))
+
+
+def _name_router(ip):
+    name = socket.gethostbyaddr(ip)[0]
+    return None if name == ip else name.split('.')[0]
+
+
+def device_names(ips, seconds=4):
+    """{ip: name} for the devices that tell their name; takes at most `seconds`."""
+    sources = (_name_cast, _name_mdns, _name_upnp, _name_router)      # best first
+    got = {}
+
+    def look(ip, n):
+        try:
+            name = ''.join(c for c in sources[n](ip) or '' if c.isprintable()).strip()[:60]
+        except Exception:
+            return
+        if name:
+            got[ip, n] = name
+    threads = [threading.Thread(target=look, args=(ip, n), daemon=True) for ip in ips for n in range(len(sources))]
+    for t in threads:
+        t.start()
+    end = time.time() + seconds
+    for t in threads:
+        t.join(max(0, end - time.time()))
+    names = {}
+    for ip in ips:
+        name = next((got[ip, n] for n in range(len(sources)) if (ip, n) in got), None)
+        if name:
+            names[ip] = name
+    return names
+
+
+def device_label(ip, names):
+    return '%s  (%s)' % (names[ip], ip) if ip in names else ip
+
+
 def wait_authorized(adb, seconds=120):
     shown = False
     t0 = time.time()
@@ -941,13 +1093,14 @@ def step_connect(adb, n=4, total=TOTAL):
     while True:
         say('  Looking for the TV on the local network (a few seconds)…')
         found = scan_lan()
+        names = device_names(found)
         options = []
         for ip in found:
             options.append(ip + ':5555')
         if options:
             say('  Devices with debugging on:')
-            for i, o in enumerate(options, 1):
-                say('    %d) %s' % (i, o))
+            for i, ip in enumerate(found, 1):
+                say('    %d) %s' % (i, device_label(ip, names)))
         else:
             warn('Could not find the TV automatically.')
         say('    M) I will type the TV\'s IP address')

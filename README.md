@@ -118,7 +118,7 @@ Kodi's settings stay in its usual folder: `~/Library/Application Support/Kodi` o
    options › *USB debugging*, and *Network debugging* where there is one).
 2. **Pick the channels** and their order.
 3. **Choose your TV.** The wizard finds it on the network (the TV and the computer must be
-   on the same network) or takes its IP address. The first time, accept the
+   on the same network) and shows its name, when the TV announces one, or takes its IP address. The first time, accept the
    "Allow debugging?" prompt on the TV.
 4. **Install.** Everything else is automatic, about 10 minutes.
 5. **Watch.** Bingie opens on its Home screen, already set up.

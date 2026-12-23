@@ -562,10 +562,12 @@ class ConnectPage(Page):
             found = []
             for d in attached:
                 adb.serial = d
-                found.append((d, '%s  (%s, already connected)' % (d, adb.sh('getprop ro.product.model') or 'device')))
+                found.append((d, '%s  (%s, already connected)' % (adb.sh('getprop ro.product.model 2>/dev/null') or 'Device', d)))
             adb.serial = None
             known = {d.split(':')[0] for d in attached}
-            found += [(ip + ':5555', ip) for ip in E.scan_lan() if ip not in known]
+            ips = [ip for ip in E.scan_lan() if ip not in known]
+            names = E.device_names(ips)
+            found += [(ip + ':5555', E.device_label(ip, names)) for ip in ips]
             return found
 
         def done(found):
