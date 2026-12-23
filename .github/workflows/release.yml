@@ -5,6 +5,7 @@
 #   BingieTV-Installer-<ver>.zip                  every system (needs Python 3; wizard or console)
 # Runs when a release is published, or by hand (Actions › Build downloads › Run workflow),
 # in which case the files are kept as workflow artifacts only.
+# The macOS app is attached on its own when ready: the other downloads do not wait for it.
 name: Build downloads
 
 on:
@@ -161,8 +162,9 @@ jobs:
             DISPLAY=:99 XDG_DATA_HOME=/tmp /app/BingieTV-Setup-* --check'
 
   publish:
+    # Does not wait for macOS, whose runners can stay queued for long: see publish-macos.
     if: github.event_name == 'release'
-    needs: [kit, windows, linux, linux-distros, macos]
+    needs: [kit, windows, linux, linux-distros]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
@@ -171,4 +173,19 @@ jobs:
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" out/package/*.zip out/windows/*.exe out/linux/*.tar.gz out/macos/*.zip --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ github.event.release.tag_name }}" out/package/*.zip out/windows/*.exe out/linux/*.tar.gz --clobber --repo "${{ github.repository }}"
+
+  publish-macos:
+    # Adds the macOS app to the release when it is ready, after the other downloads.
+    if: github.event_name == 'release'
+    needs: [publish, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos
+          path: out/macos
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" out/macos/*.zip --clobber --repo "${{ github.repository }}"

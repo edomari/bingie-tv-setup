@@ -191,7 +191,7 @@ python3 -I installer/build_installer.py
 
 Publishing a Release on GitHub runs `.github/workflows/release.yml`, which builds the kit,
 the zip, the Windows exe, the Linux program and the macOS app, checks each of them (`--check`) and attaches the downloads to the
-release. Locally, the command above builds the kit if it is missing (about 100 MB; the dependencies stay in `kit/cache/`),
+release; the macOS app is added separately when it is ready, without holding up the others. Locally, the command above builds the kit if it is missing (about 100 MB; the dependencies stay in `kit/cache/`),
 then the package in `installer/dist/`. Kodi, Stream4Me and adb are not included: the
 installer downloads them from their official sources when it runs.
 
