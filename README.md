@@ -27,6 +27,8 @@ only thing done on the TV itself is turning on debugging. In about 10 minutes th
   - search results only from the channels you pick (only StreamingCommunity's when you pick it), not from TMDb;
   - a "Next episode" button in the player for StreamingCommunity series;
   - Up during a video opens the player menu at its top row (instead of Kodi's 10-minute jump);
+  - Right and Left during a video, and the fast forward and rewind keys, move 10 seconds per press;
+  - an "Episodes" tab for the StreamingCommunity series in "Continue watching": every season, from the first;
   - episode lists with thumbnails and titles (TMDb).
 
 <table>
@@ -178,6 +180,7 @@ OS: the PC cannot read Kodi's settings there.
 | `kit/s4me/bingie_s4me.py` | Stream4Me module: rows, search rows and "Continue watching" for any channel; "Next episode" for StreamingCommunity |
 | `kit/src/service.bingie.s4me/resources/lib/bingie_menus.py` | builds Bingie's Skin Shortcuts menus for the chosen channels (used by the service and the installer) |
 | `kit/src/service.bingie.s4me/resources/lib/bingie_osd.py` | adds the "Next episode" button to Bingie's player menu (the service re-applies it at every Kodi start) |
+| `kit/src/service.bingie.s4me/resources/lib/bingie_info.py` | adds the "Episodes" tab to Bingie's info dialog (re-applied the same way) |
 | `kit/build_kit.py` | downloads Bingie and its dependencies (md5-checked) and builds `kit/dist/service.bingie.s4me-<ver>.zip` |
 | `vega/` | the source of the Kodi port for Vega OS (a patch on Kodi plus its new files) and its toolchain scripts; see `vega/README.md` |
 | `docs/screenshots/` | the pictures in this README |

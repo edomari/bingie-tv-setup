@@ -9,8 +9,10 @@ On each Kodi start:
     bingie_sources.json in Stream4Me up to date (an S4Me reinstall would drop
     them; bingie_s4me itself re-applies its small patches), and rewrite the
     menus when the chosen sources change;
-  * every start: the "Next episode" button in Bingie's player menu and a keymap
-    (Up during a video opens that menu at its top row);
+  * every start: the "Next episode" button in Bingie's player menu, the "Episodes"
+    tab in its info dialog and a keymap (Up during a video opens the player menu at
+    its top row; fast forward and rewind move in steps);
+  * once: Right and Left during a video move 10 seconds per press;
   * InputStream Adaptive missing: install it from Kodi's official repository
     (StreamingCommunity's streams need it), once the home screen is up;
   * live TV sources chosen: write one IPTV Simple Client instance per
@@ -730,44 +732,54 @@ def setup_live(state):
 
 # -------------------------------------------------------------------- skin
 
-def patch_osd():
-    """Add the "Next episode" button to Bingie's player menu. True if the file changed."""
+def patch_skin():
+    """Add this kit's buttons to Bingie: "Next episode" in the player menu and the "Episodes" tab
+    in the info dialog. True if a file changed."""
     import sys
     sys.path.insert(0, os.path.join(HERE, 'resources', 'lib'))
-    import bingie_osd
-    path = os.path.join(ADDONS_DIR, SKIN, '1080i', 'IncludesOSD.xml')
-    try:
-        with open(path, encoding='utf-8') as f:
-            text = f.read()
-        new = bingie_osd.patch(text)
-        if new == text:
-            if bingie_osd.MARK not in text:
-                log('player menu: anchor not found, no "Next episode" button', xbmc.LOGWARNING)
-            return False
-        tmp = path + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            f.write(new)
-        os.replace(tmp, path)
-        log('player menu: "Next episode" button added')
-        return True
-    except OSError as e:
-        log('player menu not patched: %s' % e, xbmc.LOGWARNING)
-        return False
+    import bingie_info, bingie_osd  # noqa: E401
+    changed = False
+    for name, patch, done, what in (
+            ('IncludesOSD.xml', bingie_osd.patch, bingie_osd.MARK, 'the "Next episode" button'),
+            ('IncludesBingie.xml', bingie_info.patch_details, bingie_info.OPEN, 'details hidden behind the tab'),
+            ('IncludesDialogVideoInfo.xml', bingie_info.patch_dialog, bingie_info.MARK, 'the "Episodes" tab')):
+        path = os.path.join(ADDONS_DIR, SKIN, '1080i', name)
+        try:
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+            new = patch(text)
+            if done not in new:
+                log('%s: anchor not found, without %s' % (name, what), xbmc.LOGWARNING)
+            if new == text:
+                continue
+            tmp = path + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                f.write(new)
+            os.replace(tmp, path)
+            changed = True
+            log('%s: added %s' % (name, what))
+        except OSError as e:
+            log('%s not patched: %s' % (name, e), xbmc.LOGWARNING)
+    return changed
 
 
 KEYMAP = xbmcvfs.translatePath('special://profile/keymaps/bingie_s4me.xml')
 
 
 def write_keymap():
-    """Up during a video: open the player menu at its top row (resources/lib/osd_up.py) instead of
-    jumping 10 minutes ahead. Android remotes send keyboard keys; the rest send remote keys."""
-    run = 'RunScript(%s)' % os.path.join(HERE, 'resources', 'lib', 'osd_up.py')
+    """During a video:
+    - Up opens the player menu at its top row (resources/lib/osd_up.py) instead of jumping 10 minutes ahead;
+    - the fast forward and rewind keys move in steps like Right and Left (see seek_steps), instead of
+      playing at 2x to 32x, which stutters on a stream.
+    Android remotes send keyboard keys; the rest send remote keys."""
+    up = 'RunScript(%s)' % os.path.join(HERE, 'resources', 'lib', 'osd_up.py')
+    keys = ('    <keyboard>%s<fastforward>StepForward</fastforward><rewind>StepBack</rewind></keyboard>\n'
+            '    <remote>%s<forward>StepForward</forward><reverse>StepBack</reverse></remote>\n')
+    up = '<up>%s</up>' % up
     text = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-            '<!-- written by service.bingie.s4me: Up during a video opens the player menu -->\n'
-            '<keymap>\n  <FullscreenVideo>\n'
-            '    <keyboard><up>%s</up></keyboard>\n'
-            '    <remote><up>%s</up></remote>\n'
-            '  </FullscreenVideo>\n</keymap>\n') % (run, run)
+            '<!-- written by service.bingie.s4me: Up opens the player menu, fast forward and rewind move in steps -->\n'
+            '<keymap>\n  <FullscreenVideo>\n' + keys % (up, up) +
+            '  </FullscreenVideo>\n  <VideoOSD>\n' + keys % ('', '') + '  </VideoOSD>\n</keymap>\n')
     try:
         with open(KEYMAP, encoding='utf-8') as f:
             if f.read() == text:
@@ -778,7 +790,28 @@ def write_keymap():
     with open(KEYMAP, 'w', encoding='utf-8') as f:
         f.write(text)
     xbmc.executebuiltin('Action(reloadkeymaps)')
-    log('keymap written: Up opens the player menu')
+    log('keymap written')
+
+
+SEEK = 'videoplayer.seeksteps'
+SEEK_DEFAULT = [-600, -300, -180, -60, -30, -10, 10, 30, 60, 180, 300, 600]
+SEEK_STEPS = [-10, 10]
+
+
+def seek_steps(state):
+    """Right and Left move 10 seconds per press. Kodi's default grows with each quick press (10 s, 30 s,
+    1, 3, 5, 10 minutes), so a few presses land far away. Done once, and only over Kodi's default:
+    what the user chooses in the settings stays."""
+    if state.get('seek_steps'):
+        return
+    try:
+        if rpc('Settings.GetSettingValue', setting=SEEK)['value'] == SEEK_DEFAULT:
+            rpc('Settings.SetSettingValue', setting=SEEK, value=SEEK_STEPS)
+            log('seek steps: 10 seconds')
+        state['seek_steps'] = True
+        save_state(state)
+    except Exception as e:
+        log('seek steps not set: %s' % e, xbmc.LOGWARNING)
 
 
 def switch_skin():
@@ -853,7 +886,8 @@ def setup():
     # reads the file again only on a reload (on the first run Bingie's menu build reloads it,
     # or the Vega OS restart below loads it).
     write_keymap()
-    if patch_osd() and state.get('skin_switched') and xbmc.getSkinDir() == SKIN:
+    seek_steps(state)
+    if patch_skin() and state.get('skin_switched') and xbmc.getSkinDir() == SKIN:
         xbmc.executebuiltin('ReloadSkin()')
 
     if unpacked and os.path.exists(S4ME_ZIP) and restart_into_bingie(state):

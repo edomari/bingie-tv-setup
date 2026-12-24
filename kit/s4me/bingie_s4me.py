@@ -23,6 +23,11 @@
 #    calls playback_started(), which puts a path that plays the next episode in a
 #    home window property; the button runs it:
 #      json = {"channel": "bingie_s4me", "action": "play_next", "title_id": ..., ...}
+#
+# 5. "Episodes" tab in Bingie's info dialog for a series in "Continue watching"
+#    (the kit's service adds it to the skin): the seasons, then one season's episodes:
+#      json = {"channel": "bingie_s4me", "action": "seasons"} + &cw_from= + the row item's path
+#      json = {"channel": "bingie_s4me", "action": "season_episodes", "title_id": ..., "season": ...}
 # ------------------------------------------------------------
 
 import importlib, json, os, re, sys, threading, time  # noqa: E401
@@ -38,6 +43,7 @@ REMOVE_LABEL = 'Remove from Continue watching'
 RELOAD_PROP = 'bingie_s4me_reload'  # widget paths append &reload=$INFO[Window(Home).Property(...)]
 NEXT_PROP = 'bingie_s4me_next'      # the "Next episode" button runs this path (resources/lib/bingie_osd.py)
 NEXT_LABEL_PROP = 'bingie_s4me_next_label'
+EPISODES_TAG = 'bingie_s4me_episodes'  # items with this tag get the "Episodes" tab (resources/lib/bingie_info.py)
 NOT_CONTENT = ('search', 'mainlist', 'channel_config', 'setting_channel', 'configuracion', '')
 
 
@@ -333,7 +339,7 @@ def record_progress(item, actual_time, total_time, marked):
         'name': name,
         'poster': item.contentThumbnail or il.get('poster_path') or old.get('poster') or item.thumbnail or '',
         'fanart': item.contentFanart or item.fanart or old.get('fanart') or '',
-        'infoLabels': {k: v for k, v in il.items() if k not in ('playcount', 'overlay')},
+        'infoLabels': {k: v for k, v in il.items() if k not in ('playcount', 'overlay', 'tag')},
         'ts': int(time.time()),
         'played': int(actual_time or 0),
         'total': int(total_time or 0),
@@ -437,21 +443,29 @@ def playback_started(item):
     logger.info('%s: next episode %s' % (ME, label))
 
 
+def _episode_item(title_id, name, season, episode, episode_id, ep_title='', ep_plot='', ep_thumb='',
+                  poster='', fanart='', **_):
+    """The Stream4Me item that plays one StreamingCommunity episode."""
+    se = '%sx%02d' % (season, episode)
+    it = Item(channel=SC, action='findvideos', contentType='episode',
+              url='%s/it/iframe/%s?episode_id=%s' % (_sc_host(), title_id, episode_id),
+              title='%s · %s' % (name, se), fulltitle=name, show=name,
+              contentSerieName=name, contentSeason=season, contentEpisodeNumber=episode,
+              season=season, episode=episode, plot=ep_plot or '',
+              contentThumbnail=poster, contentFanart=fanart)
+    it.infoLabels = {'mediatype': 'episode', 'season': season, 'episode': episode,
+                     'tvshowtitle': name, 'title': ep_title or se, 'plot': ep_plot or ''}
+    it.thumbnail = ep_thumb or poster or ''
+    it.fanart = fanart or ''
+    return it
+
+
 def play_next(item):
     """The "Next episode" button: stop this episode, then play the next one."""
     import xbmc
     _clear_next()
-    se = '%sx%02d' % (item.season, item.episode)
-    it = Item(channel=SC, action='findvideos', contentType='episode',
-              url='%s/it/iframe/%s?episode_id=%s' % (_sc_host(), item.title_id, item.episode_id),
-              title='%s · %s' % (item.name, se), fulltitle=item.name, show=item.name,
-              contentSerieName=item.name, contentSeason=item.season, contentEpisodeNumber=item.episode,
-              season=item.season, episode=item.episode, plot='',
-              contentThumbnail=item.poster, contentFanart=item.fanart)
-    it.infoLabels = {'mediatype': 'episode', 'season': item.season, 'episode': item.episode,
-                     'tvshowtitle': item.name, 'title': item.ep_title or se}
-    it.thumbnail = item.ep_thumb or item.poster or ''
-    it.fanart = item.fanart or ''
+    it = _episode_item(item.title_id, item.name, item.season, item.episode, item.episode_id, ep_title=item.ep_title,
+                       ep_thumb=item.ep_thumb, poster=item.poster, fanart=item.fanart)
     player = xbmc.Player()
     if player.isPlaying():
         # stop first: S4Me's monitor of this episode then saves where it stopped
@@ -464,6 +478,50 @@ def play_next(item):
         xbmc.sleep(1500)
     from platformcode import launcher
     launcher.run(it)
+
+
+# ------------------------------------------------------------ "Episodes" tab
+
+def seasons(item):
+    """The seasons of the series whose "Continue watching" item has the path item.cw_from."""
+    itemlist = []
+    try:
+        src = Item().fromurl(item.cw_from or '')
+        title_id, name = _title_id(src), src.contentSerieName or src.fulltitle
+        old = _load().get('sc:%s' % title_id, {})
+        slug = old.get('slug') or _find_slug(title_id, name)
+        data = _sc_data('%s/it/titles/%s-%s' % (_sc_host(), title_id, slug))
+        import xbmc
+        word = xbmc.getLocalizedString(20373) or 'Season'
+        for number in sorted(int(s['number']) for s in data['props']['title']['seasons']):
+            it = Item(channel=ME, action='season_episodes', title_id=title_id, slug=slug, name=name, season=number,
+                      poster=src.contentThumbnail or old.get('poster') or '',
+                      backdrop=src.contentFanart or old.get('fanart') or '',
+                      title='%s %s' % (word, number), folder=True)
+            itemlist.append(it)
+    except Exception:
+        import traceback
+        logger.error(traceback.format_exc())
+    if not itemlist:
+        _end_empty()
+        return None
+    return itemlist
+
+
+def season_episodes(item):
+    """The episodes of one season, from the first."""
+    itemlist = []
+    try:
+        _, eps = _season(item.title_id, item.slug, item.season)
+        itemlist = [_episode_item(item.title_id, item.name, poster=item.poster, fanart=item.backdrop,
+                                  **_ep_info(ep, item.season)) for ep in eps]
+    except Exception:
+        import traceback
+        logger.error(traceback.format_exc())
+    if not itemlist:
+        _end_empty()
+        return None
+    return itemlist
 
 
 # ------------------------------------------------------------ continue watching: the row
@@ -515,6 +573,7 @@ def continue_watching(item):
                           contentSerieName=e['name'], contentSeason=e['season'], contentEpisodeNumber=e['episode'],
                           season=e['season'], episode=e['episode'],
                           contentThumbnail=e.get('poster'), contentFanart=e.get('fanart'))
+                il['tag'] = EPISODES_TAG
             else:
                 it = Item(channel=ME, action='open_title', source=source, cw_name=e['name'], kind='tvshow',
                           title=label, contentType='tvshow', contentSerieName=e['name'], folder=True)
