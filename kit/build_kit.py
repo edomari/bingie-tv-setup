@@ -12,7 +12,7 @@ Bundles (verified by md5 against the source repositories):
 
 Usage: build_kit.py [--version X.Y.Z]
 Output: dist/service.bingie.s4me-<version>.zip and build/service.bingie.s4me/
-        (unpacked)
+        (unpacked), and dist/BingieTV-Update-<version>.zip for the "Updates" page
 """
 import argparse, gzip, hashlib, io, json, os, shutil, sys, urllib.request, zipfile
 import xml.etree.ElementTree as ET
@@ -24,6 +24,7 @@ DIST = os.path.join(HERE, 'dist')
 SRC = os.path.join(HERE, 'src', 'service.bingie.s4me')
 MODULE = os.path.join(HERE, 's4me', 'bingie_s4me.py')     # Stream4Me channel module (rows, search, continue)
 PRESETS = os.path.join(HERE, 'sources.json')               # the sources the installer offers
+SETUP = os.path.join(HERE, 'setup.json')                   # what only Setup on a PC can update
 
 REPOS = [  # first repo that has an id wins
     ('bingie', 'https://raw.githubusercontent.com/matke-84/repository.bingie/main/omega/addons.xml',
@@ -122,12 +123,18 @@ def main():
         e = index[aid]
         z = download(e)
         shutil.copy(z, os.path.join(payload, 'addons'))
-        manifest['addons'].append({'id': aid, 'version': e['version'], 'zip': os.path.basename(z),
+        with open(z, 'rb') as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+        manifest['addons'].append({'id': aid, 'version': e['version'], 'zip': os.path.basename(z), 'sha256': sha,
+                                   'url': '%s/%s/%s' % (e['datadir'], aid, os.path.basename(z)),
                                    'repo': e['repo'], 'deps': e['deps']})
     shutil.copy(MODULE, os.path.join(payload, 'bingie_s4me.py'))
     with open(PRESETS) as f:
         json.load(f)                                    # fail the build on a broken presets file
     shutil.copy(PRESETS, os.path.join(payload, 'sources.json'))
+    with open(SETUP) as f:
+        json.load(f)
+    shutil.copy(SETUP, os.path.join(payload, 'setup.json'))
     with open(os.path.join(payload, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=1)
 
@@ -139,6 +146,13 @@ def main():
                 full = os.path.join(base, fn)
                 z.write(full, os.path.relpath(full, BUILD))
     print('built', zpath, '%.1f MB' % (os.path.getsize(zpath) / 1e6))
+    # the same without the bundled add-ons: what Bingie's "Updates" page downloads
+    small = os.path.join(DIST, 'BingieTV-Update-%s.zip' % version)
+    with zipfile.ZipFile(zpath) as full, zipfile.ZipFile(small, 'w', zipfile.ZIP_DEFLATED) as z:
+        for n in full.namelist():
+            if '/payload/addons/' not in n:
+                z.writestr(n, full.read(n))
+    print('built', small, '%.1f MB' % (os.path.getsize(small) / 1e6))
     for a in manifest['addons']:
         print('  %-40s %-12s %s' % (a['id'], a['version'], a['repo']))
 

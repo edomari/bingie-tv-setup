@@ -246,7 +246,9 @@ def patch_watch(text, script):
     """After "More episodes" and "Episodes", before "Trailer". script: the path of watchlist.py."""
     start = text.find('<include name="BingieInfo">')
     button = BUTTON_ANCHOR.search(text, start)
-    if WATCH_MARK in text or start < 0 or not button:
+    if WATCH_MARK in text:                       # there already; the kit's folder may have changed (Vega OS)
+        return re.sub(r'RunScript\([^,()]*watchlist\.py,toggle', lambda m: 'RunScript(%s,toggle' % script, text)
+    if start < 0 or not button:
         return text
     return text[:button.start()] + WATCH_XML.format(
         mark=WATCH_MARK, button=WATCH_BUTTON, label=WATCH_LABEL, script=script,

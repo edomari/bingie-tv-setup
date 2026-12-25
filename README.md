@@ -108,6 +108,11 @@ the add-ons it brought and, on a TV, Kodi itself if it is older than the version
 channels, "Continue watching", the watchlist, menus you changed in Bingie and all the settings stay
 as they are. Stream4Me updates itself.
 
+From version 1.4.0 Bingie can also update itself, without a PC: open **Updates** in the side menu. The
+page shows the installed and the latest version with its notes, and *Update now* installs it. Once a day
+Bingie looks for a new version and tells you. Setup is still needed to update Kodi itself (on Vega OS, the
+Kodi package); the page says so when it is.
+
 ## Kodi on this computer
 
 Setup can also put Bingie in Kodi on the computer it runs on: choose *Install Bingie in
@@ -193,6 +198,8 @@ volume the remote cannot control.
 | `kit/src/service.bingie.s4me/resources/lib/bingie_menus.py` | builds Bingie's Skin Shortcuts menus for the chosen channels (used by the service and the installer) |
 | `kit/src/service.bingie.s4me/resources/lib/bingie_osd.py` | adds the "Next episode" button to Bingie's player menu (the service re-applies it at every Kodi start) |
 | `kit/src/service.bingie.s4me/resources/lib/bingie_info.py` | adds the "Episodes" tab and the watchlist button to Bingie's info dialog (re-applied the same way) |
+| `kit/src/service.bingie.s4me/updates.py` | the "Updates" page; `resources/lib/bingie_update.py` downloads, checks and installs `BingieTV-Update-<version>.zip` from the latest release |
+| `kit/setup.json` | the oldest Kodi (and Vega OS package) that needs no update with Setup: raise it when a release changes them |
 | `kit/src/service.bingie.s4me/resources/lib/watchlist.py` | what the watchlist button runs: adds a title or takes it out (`bingie_watchlist.json` in Stream4Me's profile folder) |
 | `kit/build_kit.py` | downloads Bingie and its dependencies (md5-checked) and builds `kit/dist/service.bingie.s4me-<ver>.zip` |
 | `vega/` | the source of the Kodi port for Vega OS (a patch on Kodi plus its new files) and its toolchain scripts; see `vega/README.md` |

@@ -39,6 +39,7 @@ CONTINUE_LABEL = 'Continue watching'
 WATCHLIST = (s4me({'channel': MODULE, 'action': 'watchlist'}) +
              '&reload=$INFO[Window(Home).Property(bingie_s4me_watch_reload)]')
 WATCHLIST_LABEL = 'Watchlist'
+UPDATES = 'RunScript(service.bingie.s4me)'       # updates.py
 LIVE = 'pvr://channels/tv/*'              # every TV channel of every PVR add-on
 LIVE_LABEL = 'Live TV'
 SEARCH_FIRST = 'streamingcommunity'       # when chosen, the search window shows only its results
@@ -110,6 +111,7 @@ def menus(presets, chosen, light=False, live_rows=()):
     side += [
         shortcut('$LOCALIZE[31025]', 'ActivateWindow(1119,return)', 'shortcuts/categories.png'),
         shortcut(WATCHLIST_LABEL, 'ActivateWindow(1114,return)', 'shortcuts/mylist.png'),
+        shortcut('Updates', UPDATES, 'common/check-updates.png'),
     ]
     files['skin.bingie-mainmenu.DATA.xml'] = doc(side)
 

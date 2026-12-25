@@ -15,6 +15,8 @@ On each Kodi start:
   * once: Right and Left during a video move 10 seconds per press;
   * InputStream Adaptive missing: install it from Kodi's official repository
     (StreamingCommunity's streams need it), once the home screen is up;
+  * once a day: look for a new release on GitHub and tell the user (updates.py, the "Updates"
+    page, installs it and then runs this file again);
   * live TV sources chosen: write one IPTV Simple Client instance per
     playlist, then install pvr.iptvsimple from Kodi's official repository
     (once, when the home screen is up).
@@ -32,10 +34,11 @@ import hashlib, json, os, re, shutil, threading, time, zipfile  # noqa: E401
 
 import xbmc, xbmcaddon, xbmcgui, xbmcvfs
 
-ADDON = xbmcaddon.Addon()
-ADDON_ID = ADDON.getAddonInfo('id')
+ADDON_ID = 'service.bingie.s4me'               # named: after an update updates.py runs this file by its path
+ADDON = xbmcaddon.Addon(ADDON_ID)
 HERE = xbmcvfs.translatePath(ADDON.getAddonInfo('path'))
 PAYLOAD = os.path.join(HERE, 'resources', 'payload')
+PACKAGED = os.path.join(xbmcvfs.translatePath('special://xbmc/addons/%s/' % ADDON_ID), 'resources', 'payload')
 PROFILE = xbmcvfs.translatePath(ADDON.getAddonInfo('profile'))
 STATE = os.path.join(PROFILE, 'state.json')
 CONFIG = os.path.join(PROFILE, 'sources.json')
@@ -43,9 +46,9 @@ PRESETS = os.path.join(PAYLOAD, 'sources.json')
 ADDONS_DIR = xbmcvfs.translatePath('special://home/addons/')
 SSC_DIR = xbmcvfs.translatePath('special://profile/addon_data/script.skinshortcuts/')
 S4ME = 'plugin.video.s4me'
-S4ME_ZIP = os.path.join(PAYLOAD, 's4me', S4ME + '.zip')     # only in the Vega OS package
+S4ME_ZIP = os.path.join(PACKAGED, 's4me', S4ME + '.zip')     # only in the Vega OS package
 S4ME_DATA = xbmcvfs.translatePath('special://profile/addon_data/%s/' % S4ME)
-TEMPLATES = os.path.join(PAYLOAD, 'templates')               # only in the Vega OS package
+TEMPLATES = os.path.join(PACKAGED, 'templates')              # only in the Vega OS package
 INSTALLER_URL = 'http://127.0.0.1:47900/'                   # Vega OS: the PC installer, via adb reverse
 SKIN = 'skin.bingie'
 # add-ons whose next major version breaks Bingie: auto-update off, and that version is replaced by
@@ -129,6 +132,13 @@ def extract_addon(zpath, aid):
         z.extractall(ADDONS_DIR)
 
 
+def bundled_zip(name):
+    """A bundled add-on's file. An update from GitHub does not bring those it did not change: on Vega OS
+    they stay in the Kodi package."""
+    path = os.path.join(PAYLOAD, 'addons', name)
+    return path if os.path.exists(path) else os.path.join(PACKAGED, 'addons', name)
+
+
 def install_bundled(manifest):
     """Extract bundled add-ons that are missing or older. Returns ids extracted."""
     extracted = []
@@ -137,7 +147,7 @@ def install_bundled(manifest):
         if have and vtuple(have) >= vtuple(a['version']) and not too_new(a['id'], have):
             continue
         log('installing %s %s (had %s)' % (a['id'], a['version'], have))
-        extract_addon(os.path.join(PAYLOAD, 'addons', a['zip']), a['id'])
+        extract_addon(bundled_zip(a['zip']), a['id'])
         extracted.append(a['id'])
     return extracted
 
@@ -177,7 +187,7 @@ def keep_held(manifest, state):
         return
     for a in bad:
         log('downgrading %s %s to %s' % (a['id'], installed_version(a['id']), a['version']))
-        extract_addon(os.path.join(PAYLOAD, 'addons', a['zip']), a['id'])
+        extract_addon(bundled_zip(a['zip']), a['id'])
     xbmc.executebuiltin('UpdateLocalAddons', True)
     for a in bad:
         enable_addon(a['id'])
@@ -797,13 +807,34 @@ def reload_skin_when_idle():
     If that moment does not come, the new files are read at Kodi's next start."""
     idle = 0
     for _ in range(240):
-        idle = idle + 1 if xbmc.getCondVisibility('Window.IsActive(home) + !Player.HasMedia') else 0
+        idle = idle + 1 if xbmc.getCondVisibility('Window.IsActive(home) + !Player.HasMedia + '
+                                                    'String.IsEmpty(Window(Home).Property(bingie_s4me_updates))') else 0
         if idle == 4:
             xbmc.executebuiltin('ReloadSkin()')
             log('skin reloaded')
             return
         if monitor.waitForAbort(0.5):
             return
+
+
+def look_for_update(state):
+    """Once a day: tell the user about a new release, once per release. The "Updates" page installs it."""
+    if abs(time.time() - state.get('update_check', 0)) < 20 * 3600:
+        return
+    import sys
+    sys.path.insert(0, os.path.join(HERE, 'resources', 'lib'))
+    import bingie_update
+    try:
+        new = bingie_update.latest()['version']
+    except bingie_update.UpdateError as e:
+        log('no update check: %s' % e.__cause__)
+        return
+    state['update_check'] = int(time.time())
+    if (bingie_update.vtuple(new) > bingie_update.vtuple(state.get('kit')) and state.get('update_told') != new
+            and not xbmc.getCondVisibility('Player.HasMedia')):
+        notify('Version %s is available: open "Updates" in the side menu' % new, 10000)
+        state['update_told'] = new
+    save_state(state)
 
 
 KEYMAP = xbmcvfs.translatePath('special://profile/keymaps/bingie_s4me.xml')
@@ -969,6 +1000,7 @@ def setup():
     setup_live(state)
     if reload:
         reload_skin_when_idle()
+    look_for_update(state)
 
 
 if __name__ == '__main__':

@@ -3,6 +3,7 @@
 #   BingieTV-Setup-<ver>-linux-x86_64.tar.gz      Linux setup wizard (Python built in)
 #   BingieTV-Setup-<ver>-macos-universal.zip      macOS setup wizard app (Python built in)
 #   BingieTV-Installer-<ver>.zip                  every system (needs Python 3; wizard or console)
+#   BingieTV-Update-<ver>.zip                     what the "Updates" page in Bingie downloads
 # Runs when a release is published, or by hand (Actions › Build downloads › Run workflow),
 # in which case the files are kept as workflow artifacts only.
 # The macOS app is attached on its own when ready: the other downloads do not wait for it.
@@ -173,7 +174,7 @@ jobs:
       - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" out/package/*.zip out/windows/*.exe out/linux/*.tar.gz --clobber --repo "${{ github.repository }}"
+        run: gh release upload "${{ github.event.release.tag_name }}" out/package/*.zip out/kit/BingieTV-Update-*.zip out/windows/*.exe out/linux/*.tar.gz --clobber --repo "${{ github.repository }}"
 
   publish-macos:
     # Adds the macOS app to the release when it is ready, after the other downloads.
