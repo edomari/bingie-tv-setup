@@ -10,7 +10,7 @@ On each Kodi start:
     them; bingie_s4me itself re-applies its small patches), and rewrite the
     menus when the chosen sources change;
   * every start: the "Next episode" button in Bingie's player menu, the "Episodes"
-    tab in its info dialog and a keymap (Up during a video opens the player menu at
+    tab and the watchlist button in its info dialog and a keymap (Up during a video opens the player menu at
     its top row; fast forward and rewind move in steps);
   * once: Right and Left during a video move 10 seconds per press;
   * InputStream Adaptive missing: install it from Kodi's official repository
@@ -425,8 +425,8 @@ def menus_outdated(state):
 
 def write_menus(state, force=False):
     """Write the Skin Shortcuts files for the chosen sources. Unless force (the
-    sources changed), never overwrite a file the user has changed since we last
-    wrote it (Bingie's own menu editor saves there too)."""
+    sources changed), never overwrite a file the user has changed with Bingie's
+    own menu editor (it saves there too)."""
     import sys
     sys.path.insert(0, os.path.join(HERE, 'resources', 'lib'))
     import bingie_menus
@@ -438,10 +438,10 @@ def write_menus(state, force=False):
     for fn, text in sorted(bingie_menus.menus(presets, chosen, light, state.get('live_rows', [])).items()):
         dst = os.path.join(SSC_DIR, fn)
         cur = md5(dst)
-        if not force and cur is not None and cur != written.get(fn) and fn in written:
-            log('menu %s edited by user, kept' % fn)
-            continue
         if cur != hashlib.md5(text.encode('utf-8')).hexdigest():
+            if not force and cur is not None and cur != written.get(fn) and not menu_is_ours(bingie_menus, dst):
+                log('menu %s edited by user, kept' % fn)
+                continue
             with open(dst, 'w', encoding='utf-8') as f:
                 f.write(text)
             changed = True
@@ -452,6 +452,15 @@ def write_menus(state, force=False):
     if changed:
         drop_menu_hash()
     return changed
+
+
+def menu_is_ours(bingie_menus, path):
+    """The PC installer writes the same files, so their checksum alone does not tell who did."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            return bingie_menus.ours(f.read())
+    except (OSError, ValueError):
+        return False
 
 
 def drop_menu_hash():
@@ -732,17 +741,36 @@ def setup_live(state):
 
 # -------------------------------------------------------------------- skin
 
+def special_here():
+    """This add-on's folder as a special:// path: the same on every device, no spaces or backslashes."""
+    for root in ('special://home/addons/', 'special://xbmc/addons/'):      # the second one on Vega OS
+        if os.path.realpath(xbmcvfs.translatePath(root + ADDON_ID)) == os.path.realpath(HERE):
+            return root + ADDON_ID
+    return HERE.rstrip('/\\')
+
+
 def patch_skin():
-    """Add this kit's buttons to Bingie: "Next episode" in the player menu and the "Episodes" tab
-    in the info dialog. True if a file changed."""
+    """Add this kit's buttons to Bingie: "Next episode" in the player menu, the "Episodes" tab and the
+    watchlist button in the info dialog; "My list" becomes the watchlist. True if a file changed."""
     import sys
     sys.path.insert(0, os.path.join(HERE, 'resources', 'lib'))
     import bingie_info, bingie_osd  # noqa: E401
+    watch = special_here() + '/resources/lib/watchlist.py'
+    dialog = 'IncludesDialogVideoInfo.xml'
     changed = False
     for name, patch, done, what in (
             ('IncludesOSD.xml', bingie_osd.patch, bingie_osd.MARK, 'the "Next episode" button'),
             ('IncludesBingie.xml', bingie_info.patch_details, bingie_info.OPEN, 'details hidden behind the tab'),
-            ('IncludesDialogVideoInfo.xml', bingie_info.patch_dialog, bingie_info.MARK, 'the "Episodes" tab')):
+            (dialog, bingie_info.patch_dialog, bingie_info.MARK, 'the "Episodes" tab'),
+            (dialog, lambda t: bingie_info.patch_watch(t, watch), bingie_info.WATCH_MARK, 'the watchlist button'),
+            ('DialogVideoInfo.xml', lambda t: bingie_info.patch_watch_load(t, watch), bingie_info.WATCH_MARK,
+             'the watchlist button\'s state'),
+            ('IncludesBingie.xml', bingie_info.patch_watch_title, bingie_info.TITLE_NEW, 'the "Watchlist" title'),
+            ('Custom_1114_MyList_Hub.xml', bingie_info.patch_watch_empty, bingie_info.EMPTY_NEW,
+             'the empty watchlist\'s text'),
+            ('IncludesHomeWidgets.xml', bingie_info.patch_watch_list, bingie_info.LIST_NEW, 'the watchlist\'s list'),
+            ('IncludesHomeBingie.xml', bingie_info.patch_watch_focus, bingie_info.WATCH_MARK,
+             'the empty watchlist\'s focus')):
         path = os.path.join(ADDONS_DIR, SKIN, '1080i', name)
         try:
             with open(path, encoding='utf-8') as f:
@@ -761,6 +789,21 @@ def patch_skin():
         except OSError as e:
             log('%s not patched: %s' % (name, e), xbmc.LOGWARNING)
     return changed
+
+
+def reload_skin_when_idle():
+    """Reload Bingie once its home page is open and nothing plays. During Bingie's intro video a reload
+    opens the video again; on a Fire TV with Vega OS the sound then got stuck once, on a black screen.
+    If that moment does not come, the new files are read at Kodi's next start."""
+    idle = 0
+    for _ in range(240):
+        idle = idle + 1 if xbmc.getCondVisibility('Window.IsActive(home) + !Player.HasMedia') else 0
+        if idle == 4:
+            xbmc.executebuiltin('ReloadSkin()')
+            log('skin reloaded')
+            return
+        if monitor.waitForAbort(0.5):
+            return
 
 
 KEYMAP = xbmcvfs.translatePath('special://profile/keymaps/bingie_s4me.xml')
@@ -887,8 +930,7 @@ def setup():
     # or the Vega OS restart below loads it).
     write_keymap()
     seek_steps(state)
-    if patch_skin() and state.get('skin_switched') and xbmc.getSkinDir() == SKIN:
-        xbmc.executebuiltin('ReloadSkin()')
+    reload = patch_skin() and state.get('skin_switched') and xbmc.getSkinDir() == SKIN
 
     if unpacked and os.path.exists(S4ME_ZIP) and restart_into_bingie(state):
         log('the PC installer restarts Kodi')
@@ -925,6 +967,8 @@ def setup():
     tell_installer('done')
     install_adaptive()
     setup_live(state)
+    if reload:
+        reload_skin_when_idle()
 
 
 if __name__ == '__main__':

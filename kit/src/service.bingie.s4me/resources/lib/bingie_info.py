@@ -11,6 +11,15 @@ The button shows only for the items that module tags with TAG.
     patch_dialog(text) -> IncludesDialogVideoInfo.xml text (unchanged if already done)
     patch_details(text) -> IncludesBingie.xml text: hides the title's details behind the panel
 
+It also adds the watchlist (resources/lib/watchlist.py keeps it):
+
+    patch_watch(text, script) -> IncludesDialogVideoInfo.xml text: the "Add to watchlist" button
+    patch_watch_load(text, script) -> DialogVideoInfo.xml text: asks for the button when the dialog opens
+    patch_watch_title(text) -> IncludesBingie.xml text: Bingie's "My list" page is called "Watchlist"
+    patch_watch_empty(text) -> Custom_1114_MyList_Hub.xml text: what the empty page says
+    patch_watch_list(text) -> IncludesHomeWidgets.xml text: the page's list also stays there when empty
+    patch_watch_focus(text) -> IncludesHomeBingie.xml text: lets the empty page have the focus
+
 The service applies them at every Kodi start (a Bingie update replaces the files).
 """
 import base64, json, re  # noqa: E401
@@ -192,3 +201,106 @@ def patch_dialog(text):
 
 def patch_details(text):
     return text if OPEN in text else _hide(text)
+
+
+# ------------------------------------------------------------ watchlist
+
+WATCH_MARK = '<!-- bingie_s4me watchlist -->'
+WATCH_BUTTON = 9713
+WATCH_EMPTY = 9714         # has the focus while the watchlist page is empty (also in watchlist.py)
+WATCH_LABEL = 'Window(Home).Property(bingie_s4me_watch_label)'   # set by watchlist.py for films and series
+WATCH_XML = '''
+							{mark}
+							<control type="radiobutton" id="{button}">
+								<visible>!String.IsEmpty({label})</visible>
+								<include>Bingie_InfoDialog_Button_Default_Defs</include>
+								<textureradioonfocus colordiffuse="$INFO[Skin.String(BingieSecondaryButtonFocusTextColor)]">{icons}minus.png</textureradioonfocus>
+								<textureradioonnofocus colordiffuse="$INFO[Skin.String(BingieButtonTextColor)]">{icons}minus.png</textureradioonnofocus>
+								<textureradioofffocus colordiffuse="$INFO[Skin.String(BingieSecondaryButtonFocusTextColor)]">{icons}plus.png</textureradioofffocus>
+								<textureradiooffnofocus colordiffuse="$INFO[Skin.String(BingieButtonTextColor)]">{icons}plus.png</textureradiooffnofocus>
+								<selected>String.StartsWith({label},Remove)</selected>
+								<label>$INFO[{label}]</label>
+								<radioposx>19</radioposx>
+								<radioposy>22</radioposy>
+								<radiowidth>22</radiowidth>
+								<radioheight>22</radioheight>
+								<onclick>RunScript({script},toggle,$ESCINFO[ListItem.FileNameAndPath])</onclick>
+							</control>
+'''
+LOAD_ANCHOR = re.compile(r'[ \t]*<onload\b')
+LOAD_BLOCK = re.compile(r'\t%s\n(?:\t<on(?:un)?load\b[^\n]*(?:bingie_s4me|watchlist\.py)[^\n]*\n)+' % re.escape(WATCH_MARK))
+LOAD_XML = '''	{mark}
+	<onload>ClearProperty(bingie_s4me_watch_label,Home)</onload>
+	<onload condition="String.StartsWith(ListItem.FileNameAndPath,plugin://plugin.video.s4me/)">RunScript({script},state,$ESCINFO[ListItem.FileNameAndPath])</onload>
+	<onunload condition="Window.IsActive(1114)">RunScript({script},closed)</onunload>
+	<onunload>ClearProperty(bingie_s4me_watch_label,Home)</onunload>
+'''
+TITLE_OLD = '<value condition="Window.IsActive(1114)">[CAPITALIZE]$LOCALIZE[31534][/CAPITALIZE]</value>'
+TITLE_NEW = '<value condition="Window.IsActive(1114)">Watchlist</value>'
+EMPTY_OLD = '<label>$VAR[MyListLabel]</label>'
+EMPTY_NEW = ('<label>Your watchlist is empty.[CR]Open a film or a series and choose "Add to watchlist".</label>'
+             '<visible>!$EXP[IsMainMenuOpened]</visible>')     # the side menu opens over it
+
+
+def patch_watch(text, script):
+    """After "More episodes" and "Episodes", before "Trailer". script: the path of watchlist.py."""
+    start = text.find('<include name="BingieInfo">')
+    button = BUTTON_ANCHOR.search(text, start)
+    if WATCH_MARK in text or start < 0 or not button:
+        return text
+    return text[:button.start()] + WATCH_XML.format(
+        mark=WATCH_MARK, button=WATCH_BUTTON, label=WATCH_LABEL, script=script,
+        icons='dialogs/videoinfo/info/') + text[button.start():]
+
+
+def patch_watch_load(text, script):
+    text = LOAD_BLOCK.sub('', text)              # an earlier version of these lines is replaced
+    first = LOAD_ANCHOR.search(text)
+    if WATCH_MARK in text or not first:
+        return text
+    return text[:first.start()] + LOAD_XML.format(mark=WATCH_MARK, script=script) + text[first.start():]
+
+
+def patch_watch_title(text):
+    return text.replace(TITLE_OLD, TITLE_NEW)
+
+
+def patch_watch_empty(text):
+    return text.replace(EMPTY_OLD, EMPTY_NEW)
+
+
+# Bingie hides a row without titles, and Kodi does not load a hidden list again: once emptied, the page
+# would show no new title until Kodi restarts
+LIST_OLD = ('<visible>Container($PARAM[widgetid]).IsUpdating + Control.IsVisible($PARAM[widgetid]) | '
+            'Integer.IsGreater(Container($PARAM[widgetid]).NumItems,0)</visible>')
+LIST_NEW = LIST_OLD.replace('</visible>', ' | Window.IsActive(1114)</visible>')
+
+
+def patch_watch_list(text):
+    start = text.find('<include name="widget_base_normal">')
+    if start < 0 or LIST_NEW in text:
+        return text
+    return text[:start] + text[start:].replace(LIST_OLD, LIST_NEW, 1)
+
+
+FOCUS_ANCHOR = '<include condition="Window.IsActive(1114)">skinshortcuts-template-mylisthub</include>\n'
+# An empty list cannot have the focus: without this control the remote does nothing on the empty page and
+# Left does not open the side menu. When the last title is taken out, watchlist.py moves the focus here after
+# the info dialog closes (LOAD_XML). Only then: SetFocus on this control while it is invisible (there are
+# titles) would take the focus away from the list.
+FOCUS_XML = '''                {mark}
+                <control type="button" id="{focus}">
+                    <visible>Window.IsActive(1114) + !Integer.IsGreater(Container(1520).NumItems,0)</visible>
+                    <width>1</width>
+                    <height>1</height>
+                    <texturefocus/>
+                    <texturenofocus/>
+                    <label/>
+                </control>
+'''.format(mark=WATCH_MARK, focus=WATCH_EMPTY)
+
+
+def patch_watch_focus(text):
+    if WATCH_MARK in text:
+        return text
+    return text.replace(FOCUS_ANCHOR, FOCUS_ANCHOR + FOCUS_XML, 1)

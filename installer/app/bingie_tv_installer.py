@@ -14,7 +14,8 @@ What it does, step by step:
      service.bingie.s4me kit, enables them, sets Bingie as the skin and writes the
      menus for the chosen channels;
   6. starts Kodi and checks in its log that the kit has finished.
-It can also restore an earlier backup.
+It can also update what an earlier run installed (Bingie, the kit and, if older, Kodi), keeping
+the channels, "Continue watching", the watchlist and every setting, and restore a backup.
 
 On a Fire TV with Vega OS the PC cannot write into Kodi's folders: there it
 installs a Kodi package with Bingie, Stream4Me and the kit inside
@@ -99,6 +100,7 @@ def use_system_certificates():
 use_system_certificates()
 ID_RE = re.compile(r'^[A-Za-z0-9._-]+$')
 NEED_MB = 700
+UPDATE_MB = 300             # an update only replaces files that are already there
 LOW_RAM_MB = 1600          # below this (1 GB and 1.5 GB TVs) Kodi is set up to use less memory
 # no console window per adb call when running as the windowed BingieTV-Setup.exe
 NOWIN = {'creationflags': 0x08000000} if os.name == 'nt' else {}   # CREATE_NO_WINDOW
@@ -672,10 +674,12 @@ def local_backup(local):
     return dest
 
 
-def install_here(chosen, names):
-    """Console: set Bingie up in Kodi on this computer."""
+def install_here(chosen, names, update=False):
+    """Console: set Bingie up, or update it, in Kodi on this computer."""
     step(2, 5, 'Kodi on this computer')
     local = LocalKodi()
+    if update:
+        say_update(check_update(local))
     have = local.version() if local.kind else None
     if local.kind == 'winstore':
         ok('Kodi from the Microsoft Store found')
@@ -692,10 +696,17 @@ def install_here(chosen, names):
     local_first_run(local)
     step(3, 5, 'Backing up Kodi settings')
     backup = local_backup(local) if yes('Save a copy of the current Kodi settings? (recommended)') else None
-    kit_version = step_install(local, chosen)
+    kit_version = step_install(local, chosen, update)
     done = step_start(local, kit_version)
-    finale(done, backup, names, here=True)
+    finale(done, backup, names, here=True, update=update)
     return 0
+
+
+def say_update(info):
+    srcs = kit_presets()['sources']
+    ok('Bingie setup %s › %s' % (info['kit'] or 'installed', info['new']))
+    if info['chosen']:
+        ok('Channels kept: %s' % ', '.join(srcs[s]['name'] for s in info['chosen']))
 
 
 def find_adb():
@@ -1180,7 +1191,7 @@ def open_kodi_data(adb):
     ok('Kodi\'s data folder: %s' % KODI_OPEN_DATA)
 
 
-def step_device(adb):
+def step_device(adb, update=False):
     if is_vega(adb):
         return vega_device(adb)
     info = {
@@ -1203,9 +1214,10 @@ def step_device(adb):
         say('  Free space: %d MB' % info['free_mb'])
     except (IndexError, ValueError):
         info['free_mb'] = None
-    if info['free_mb'] is not None and info['free_mb'] < NEED_MB:
+    need = UPDATE_MB if update else NEED_MB
+    if info['free_mb'] is not None and info['free_mb'] < need:
         raise Stop('The TV has only %d MB free: at least %d MB are needed.\n'
-                   'Free up space (uninstall unused apps) and run the installer again.' % (info['free_mb'], NEED_MB))
+                   'Free up space (uninstall unused apps) and run the installer again.' % (info['free_mb'], need))
     info['data_closed'] = not locate_kodi(adb)
     return info
 
@@ -1390,6 +1402,79 @@ def kit_zip():
     return z
 
 
+def check_update(adb, dev=None):
+    """What an update would start from: {'kit': version on the device, 'new': version in this program,
+    'chosen': its channels, 'kodi': version}. Stops if there is no Bingie of ours to update."""
+    here = isinstance(adb, LocalKodi)
+    where = 'in Kodi on this computer' if here else 'on this TV'
+    new = kit_zip_version(kit_zip())
+    if dev and dev.get('vega'):
+        if not dev['kodi']:
+            raise Stop('Kodi with Bingie is not installed on this Fire TV: choose "Install" instead.')
+        return {'kit': None, 'new': new, 'chosen': None, 'kodi': dev['kodi']}   # the PC cannot read them there
+    if dev and dev.get('data_closed'):
+        raise Stop('This TV does not let the PC read Kodi\'s data, so it cannot be updated: choose "Install" instead.')
+    kodi = adb.version() if here else kodi_version(adb)
+    kit = device_addon_versions(adb).get(KIT) if (kodi or here) else None
+    if not kit:
+        raise Stop('Bingie was not installed with this program %s: choose "Install" instead.' % where)
+    if vtuple(kit) > vtuple(new):
+        raise Stop('Bingie %s has version %s, newer than this program (%s).\n'
+                   'Download the latest Bingie TV Setup and run it again.' % (where, kit, new))
+    return {'kit': kit, 'new': new, 'chosen': read_choice(adb)[0], 'kodi': kodi}
+
+
+def kit_zip_version(zpath):
+    """'1.3.0' from .../service.bingie.s4me-1.3.0.zip"""
+    return os.path.basename(zpath)[len(KIT) + 1:-4]
+
+
+def read_text(adb, remote):
+    """A text file of Kodi's, '' if it is not there."""
+    tmp = tempfile.mkdtemp(dir=WORK)
+    try:
+        local = os.path.join(tmp, 'file')
+        if adb.exists(remote) and adb.pull(remote, local):
+            with open(local, encoding='utf-8', errors='replace') as f:
+                return f.read()
+        return ''
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def read_choice(adb):
+    """(channels, little memory) chosen at the last installation."""
+    presets = kit_presets()
+    path = '%s/userdata/addon_data/%s/sources.json' % (adb.home, KIT)
+    if not adb.exists(path):                          # the kit then uses the default channels too
+        return [s for s in presets['default'] if s in presets['sources']], False
+    try:
+        cfg = json.loads(read_text(adb, path))
+        return [s for s in cfg['sources'] if s in presets['sources']], bool(cfg.get('light'))
+    except (ValueError, KeyError, TypeError):
+        raise Stop('The channels chosen earlier could not be read. Nothing has been changed: try again,\n'
+                   'or choose "Install" to pick the channels again.')
+
+
+def update_kodi(adb, dev):
+    """Bring an older Kodi on the TV to KODI_VERSION, keeping its data. A Kodi 21 that cannot be
+    updated (e.g. from a store that signs it differently) is still good enough."""
+    have = kodi_version(adb)
+    if vtuple(have) >= vtuple(KODI_VERSION):
+        ok('Kodi %s is up to date' % have)
+        return
+    if dev.get('free_mb') is not None and dev['free_mb'] < NEED_MB and vtuple(have) >= KODI_MIN:
+        say('  Kodi stays at %s: not enough free space on the TV for its update.' % have)
+        return
+    try:
+        install_kodi(adb, dev)
+    except Stop as e:
+        if vtuple(have) < KODI_MIN:
+            raise
+        log('Kodi not updated: %s' % e)
+        say('  Kodi could not be updated: it stays at %s, which works too.' % have)
+
+
 def prepare_stage(have):
     """Unpack the kit, its bundled add-ons and (if needed) Stream4Me into a staging folder."""
     stage = os.path.join(WORK, 'stage')
@@ -1519,8 +1604,10 @@ def enable_in_db(adb, ids):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
-def step_install(adb, chosen):
-    step(7, TOTAL, 'Installing Bingie + Stream4Me')
+def step_install(adb, chosen, update=False):
+    """Copy the add-ons and set Kodi up. update: keep the channels chosen before (chosen is not used),
+    the menus the user has edited and everything else that is already set."""
+    step(7, TOTAL, 'Updating Bingie' if update else 'Installing Bingie + Stream4Me')
     stop_kodi(adb)
     have = device_addon_versions(adb)
     had_bingie = SKIN in have
@@ -1549,6 +1636,8 @@ def step_install(adb, chosen):
 
     ram = ram_mb(adb)
     light = ram is not None and ram < LOW_RAM_MB
+    if update:
+        chosen, light = read_choice(adb)
     log('memory: %s MB, light mode: %s' % (ram, light))
 
     # chosen sources, for the kit's service (it rebuilds the menus when they change)
@@ -1558,12 +1647,18 @@ def step_install(adb, chosen):
         json.dump({'sources': chosen, 'light': light}, f)
     kitdata = '%s/userdata/addon_data/%s' % (adb.home, KIT)
     adb.mkdir(kitdata)
-    adb.push(cfg, kitdata + '/sources.json')
+    if not update:
+        adb.push(cfg, kitdata + '/sources.json')
 
     # Skin Shortcuts menus, written now so Bingie's first start already uses them
     ssc = '%s/userdata/addon_data/script.skinshortcuts' % adb.home
     adb.mkdir(ssc)
     for fn, text in sorted(build_menus(stage, payload, chosen, light).items()):
+        if update:
+            old = read_text(adb, '%s/%s' % (ssc, fn))
+            if old and not kit_module(stage, 'bingie_menus').ours(old):
+                say('  Menu changed by you, kept: %s' % fn)
+                continue
         path = os.path.join(tmp, fn)
         with open(path, 'w', encoding='utf-8') as f:
             f.write(text)
@@ -1606,7 +1701,8 @@ def step_install(adb, chosen):
     ok('Unknown sources allowed' + ('' if had_bingie else ', Bingie set as the skin'))
 
     # little memory: smaller posters and backgrounds (never over the user's own advancedsettings.xml)
-    if light and push_if_missing(adb, os.path.join(TEMPLATES, 'advancedsettings_light.xml'),
+    # nor on an update: the user may have deleted it to go back to full size
+    if light and not update and push_if_missing(adb, os.path.join(TEMPLATES, 'advancedsettings_light.xml'),
                                  '%s/userdata/advancedsettings.xml' % adb.home):
         ok('The TV has %d MB of memory: Kodi set up to use less of it' % ram)
 
@@ -1660,23 +1756,26 @@ def step_start(adb, kit_version):
     return done
 
 
-def finale(done, backup, names, here=False):
+def finale(done, backup, names, here=False, update=False):
     print()
     say('═' * 64, 'c')
     if done:
-        say(' DONE! Bingie + Stream4Me is installed.', 'g')
+        say(' DONE! Bingie is %s.' % ('updated' if update else 'installed, with Stream4Me'), 'g')
     else:
         say(' Everything was copied, but Kodi\'s log did not show the final confirmation.', 'y')
         say(' Usually closing and reopening Kodi%s is enough.' % ('' if here else ' on the TV'), 'y')
     say('═' * 64, 'c')
     bullets([
         'Bingie is ready to use%s.' % (' in Kodi' if here else ' on the TV'),
+    ] + ([
+        'Your channels, "Continue watching", watchlist and settings are as they were.',
+    ] if update else [
         'Home has rows from: %s.' % ', '.join(names) if names else
         'Home has rows from the channels Kodi already had (the default ones on a first install).',
         '  "Continue watching" appears after the first movie or episode.',
         'The side menu has an entry for each of them, and search shows their results.',
         'To change the channels later, run the installer again.',
-    ])
+    ]))
     if backup:
         say('Backup of the old settings: %s' % backup)
         say('  (to go back, run the installer again and choose "Restore a backup")')
@@ -1808,8 +1907,9 @@ def vega_channels(srcs, chosen):
 
 
 def vega_install(adb, chosen):
-    """Install the Kodi package (Bingie + Stream4Me inside) and leave the chosen channels for its kit."""
-    if not chosen:
+    """Install the Kodi package (Bingie + Stream4Me inside). chosen None: an update, the kit there
+    keeps its channels."""
+    if chosen is not None and not chosen:
         raise Stop('Live TV is not available on a Fire TV with Vega OS.\n'
                    'Run Setup again and choose at least one other channel.')
     pkg = vega_package()
@@ -1856,13 +1956,16 @@ class ChoiceServer:
 
     On Vega OS the PC cannot write into Kodi's folders and every app has its own /tmp,
     so the kit asks http://127.0.0.1:VEGA_PORT/sources.json, which adb reverse maps to this PC.
+    chosen None (an update): no channels are offered, so the kit keeps the ones it has.
     The kit also tells when it wants Kodi restarted (/restart) and when it has finished (/done)."""
 
     def __init__(self, adb, chosen, light=False):
         import http.server
         body = json.dumps({'sources': chosen, 'light': light}).encode('utf-8')
         self.sent, self.restart, self.done = (threading.Event() for _ in range(3))
-        events = {'/sources.json': self.sent, '/restart': self.restart, '/done': self.done}
+        events = {'/restart': self.restart, '/done': self.done}
+        if chosen is not None:
+            events['/sources.json'] = self.sent
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -1908,7 +2011,11 @@ def vega_start(adb, kit_version, chosen):
     log('memory: %s MB, light mode: %s' % (ram, light))
     server = ChoiceServer(adb, chosen, light)
     try:
-        return _vega_start(adb, kit_version, server)
+        done, received = _vega_start(adb, kit_version, server)
+        if not received and chosen is not None:
+            warn('Kodi did not receive the channel choice: it keeps the channels it had '
+                 '(the default ones on a first install).')
+        return done, received
     finally:
         server.close()
 
@@ -1973,13 +2080,31 @@ def _vega_start(adb, kit_version, server):
         proc.kill()
     joined = '\n'.join(lines)
     received = server.sent.is_set() or 'sources from the PC installer' in joined
-    if not received:
-        warn('Kodi did not receive the channel choice: it keeps the channels it had '
-             '(the default ones on a first install).')
     return done, received
 
 
 # ------------------------------------------------------------------ main
+
+def update_tv(adb):
+    """Console: update Kodi, Bingie and the kit on a TV, keeping everything the user has there."""
+    step_tv_prepare()
+    step_connect(adb)
+    dev = step_device(adb, update=True)
+    say_update(check_update(adb, dev))
+    if dev.get('vega'):
+        step(5, TOTAL, 'Kodi with Bingie + Stream4Me (Vega OS)')
+        vega_install(adb, None)
+        step(8, TOTAL, 'Starting Kodi and checking')
+        finale(vega_start(adb, None, None)[0], None, None, update=True)
+        return 0
+    step(5, TOTAL, 'Kodi')
+    update_kodi(adb, dev)
+    step_first_run(adb)
+    backup = step_backup(adb, dev, False)
+    kit_version = step_install(adb, None, update=True)
+    finale(step_start(adb, kit_version), backup, None, update=True)
+    return 0
+
 
 def main():
     os.makedirs(WORK, exist_ok=True)
@@ -1996,20 +2121,26 @@ def main():
         'It guides you step by step. It takes about 10 minutes.',
     ])
     print()
-    say('  1) Install / update on a TV')
-    say('  2) Restore a backup on a TV')
-    say('  3) Install / update in Kodi on this computer')
-    say('  4) Quit')
+    say('  1) Install on a TV, or change its channels')
+    say('  2) Update a TV (keeps channels, "Continue watching", watchlist and settings)')
+    say('  3) Restore a backup on a TV')
+    say('  4) Install in Kodi on this computer, or change its channels')
+    say('  5) Update Kodi on this computer (keeps the same things)')
+    say('  6) Quit')
     choice = ask('Choice', '1')
-    if choice == '4':
+    if choice == '6':
         return 0
-    if choice == '3':
+    if choice == '5':
+        return install_here(None, None, update=True)
+    if choice == '4':
         chosen, names = step_sources()
         return install_here(chosen, names)
-    adb = step_adb(1, 3 if choice == '2' else TOTAL)
-    if choice == '2':
+    adb = step_adb(1, 3 if choice == '3' else TOTAL)
+    if choice == '3':
         restore(adb)
         return 0
+    if choice == '2':
+        return update_tv(adb)
     chosen, names = step_sources()
     step_tv_prepare()
     step_connect(adb)

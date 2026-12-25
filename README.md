@@ -23,6 +23,7 @@ only thing done on the TV itself is turning on debugging. In about 10 minutes th
 - the **Bingie** skin with all its dependencies, built around the channels you pick, in the order you pick:
   - rows on Home and in the Movies and TV Shows hubs, only from the channels you pick (Bingie's own Trakt and IMDb rows are left out: without a video library they open nothing);
   - "Continue watching";
+  - a **Watchlist** page in the side menu: "Add to watchlist" is in the page of every film and series, next to "Play" and "More episodes";
   - an entry per channel in the side menu;
   - search results only from the channels you pick (only StreamingCommunity's when you pick it), not from TMDb;
   - a "Next episode" button in the player for StreamingCommunity series;
@@ -63,8 +64,8 @@ SuperTennis, the clubs' channels and more). Channels marked as geo-blocked work 
 own country. Live TV is not available on Fire TV sticks with Vega OS: Kodi's repository has
 no IPTV Simple Client for them.
 
-RaiPlay, Mediaset Infinity, La7 and Live TV: Italy are chosen by default. Run the installer again to
-change the channels. Before changing Kodi it saves a backup of the settings to the
+RaiPlay, Mediaset Infinity, La7 and Live TV: Italy are chosen by default. Run the installer again and
+choose *Install* to change the channels. Before changing Kodi it saves a backup of the settings to the
 computer, and it can restore it.
 
 ## Download
@@ -99,10 +100,18 @@ already contain it.
 
 </details>
 
+## Updating
+
+Download the latest Setup, run it and choose **Update Bingie on my TV** (or *in Kodi on this
+computer*). It does not ask for the channels: it takes them from the TV. It updates the Bingie setup,
+the add-ons it brought and, on a TV, Kodi itself if it is older than the version Setup installs. The
+channels, "Continue watching", the watchlist, menus you changed in Bingie and all the settings stay
+as they are. Stream4Me updates itself.
+
 ## Kodi on this computer
 
-Setup can also put Bingie in Kodi on the computer it runs on: choose *Install or update
-Bingie in Kodi on this computer* on the first page (option 3 in the console version).
+Setup can also put Bingie in Kodi on the computer it runs on: choose *Install Bingie in
+Kodi on this computer* on the first page (option 4 in the console version).
 
 - **macOS and Windows:** if Kodi 21 is missing or too old, Setup downloads the official
   one from kodi.tv and installs it (on Windows it asks for permission to install).
@@ -162,6 +171,9 @@ latest release (which only works while the repository is public). The stick need
 developer mode and ADB debugging, like other Fire TVs. Backups are not possible on Vega
 OS: the PC cannot read Kodi's settings there.
 
+On these sticks the remote's volume and mute keys also change Kodi's own volume, for screens whose
+volume the remote cannot control.
+
 ## For developers
 
 ### Layout
@@ -177,10 +189,11 @@ OS: the PC cannot read Kodi's settings there.
 | `installer/build_vega.py` | builds `installer/dist/BingieTV-Kodi-Vega-armv7.vpkg`, Kodi for Vega OS with the kit, Stream4Me and the Stream4Me settings inside (needs the Vega SDK and a Vega build of Kodi; `--upload TAG` attaches it to a release) |
 | `kit/src/service.bingie.s4me/` | Kodi add-on that finishes the setup at start-up and keeps it working after Stream4Me updates |
 | `kit/sources.json` | the channels offered and their rows (each row is a path through the channel's own Stream4Me menus) |
-| `kit/s4me/bingie_s4me.py` | Stream4Me module: rows, search rows and "Continue watching" for any channel; "Next episode" for StreamingCommunity |
+| `kit/s4me/bingie_s4me.py` | Stream4Me module: rows, search rows and "Continue watching" and the watchlist for any channel; "Next episode" for StreamingCommunity |
 | `kit/src/service.bingie.s4me/resources/lib/bingie_menus.py` | builds Bingie's Skin Shortcuts menus for the chosen channels (used by the service and the installer) |
 | `kit/src/service.bingie.s4me/resources/lib/bingie_osd.py` | adds the "Next episode" button to Bingie's player menu (the service re-applies it at every Kodi start) |
-| `kit/src/service.bingie.s4me/resources/lib/bingie_info.py` | adds the "Episodes" tab to Bingie's info dialog (re-applied the same way) |
+| `kit/src/service.bingie.s4me/resources/lib/bingie_info.py` | adds the "Episodes" tab and the watchlist button to Bingie's info dialog (re-applied the same way) |
+| `kit/src/service.bingie.s4me/resources/lib/watchlist.py` | what the watchlist button runs: adds a title or takes it out (`bingie_watchlist.json` in Stream4Me's profile folder) |
 | `kit/build_kit.py` | downloads Bingie and its dependencies (md5-checked) and builds `kit/dist/service.bingie.s4me-<ver>.zip` |
 | `vega/` | the source of the Kodi port for Vega OS (a patch on Kodi plus its new files) and its toolchain scripts; see `vega/README.md` |
 | `docs/screenshots/` | the pictures in this README |

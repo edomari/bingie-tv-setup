@@ -4,6 +4,7 @@
 installer engine in bingie_tv_installer.py. Standard library only (tkinter).
 
 Install:  Welcome › Notice › Channels › Prepare the TV › Connect › Ready › Installing › Finish
+Update:   Welcome › Prepare the TV › Connect › Ready › Updating › Finish
 Restore:  Welcome › Backups › Connect › Ready › Restoring › Finish
 """
 import os, queue, subprocess, sys, threading, traceback, webbrowser  # noqa: E401
@@ -98,7 +99,7 @@ class Wizard(tk.Tk):
         E.UI = GuiUI(self.q)
         self.busy = False
         self.cancel_requested = False
-        self.state = {'mode': 'install', 'chosen': [], 'presets': None, 'adb': None, 'dev': None,
+        self.state = {'mode': 'install', 'chosen': [], 'presets': None, 'adb': None, 'dev': None, 'update': None,
                       'kodi': None, 'backup': None, 'result': None, 'error': None}
 
         self.body = ttk.Frame(self)
@@ -133,6 +134,10 @@ class Wizard(tk.Tk):
         self.state['mode'] = mode
         if mode == 'install':
             names = [WelcomePage, NoticePage, ChannelsPage, TvPage, ConnectPage, ReadyPage, WorkPage, FinishPage]
+        elif mode == 'update':
+            names = [WelcomePage, TvPage, ConnectPage, ReadyPage, WorkPage, FinishPage]
+        elif mode == 'here_update':
+            names = [WelcomePage, ReadyPage, WorkPage, FinishPage]
         elif mode == 'here':
             names = [WelcomePage, NoticePage, ChannelsPage, ReadyPage, WorkPage, FinishPage]
         else:
@@ -319,19 +324,19 @@ class WelcomePage(Page):
         f = self.inner
         ttk.Label(f, text='Welcome to the Bingie TV\nSetup Wizard', style='Big.TLabel', justify='left').pack(anchor='w')
         wrap_label(f, 'This will set up your Android TV, Google TV or Fire TV from this PC,\n'
-                      'or Kodi on this computer:\n\n'
+                      'or Kodi on this computer:\n'
                       '  •  Kodi 21, if it is not installed yet\n'
-                      '  •  Stream4Me, with the channels you choose (RaiPlay,\n'
-                      '      Mediaset Infinity, La7, …)\n'
-                      '  •  the Bingie skin: rows on the Home screen, a menu entry\n'
-                      '      and search results for each channel, "Continue watching"\n\n'
-                      'For a TV, keep its remote at hand. It takes about 10 minutes.',
-                   style='Body.TLabel', width=W - BANNER_W - 40).pack(anchor='w', pady=(14, 12))
+                      '  •  Stream4Me, with the channels you choose\n'
+                      '  •  the Bingie skin, with "Continue watching" and a watchlist\n\n'
+                      'For a TV, keep its remote at hand.',
+                   style='Body.TLabel', width=W - BANNER_W - 40).pack(anchor='w', pady=(10, 8))
         self.mode = tk.StringVar(value='install')
         rb = ttk.Frame(f, style='White.TFrame')
         rb.pack(anchor='w')
-        for val, text in (('install', 'Install or update Bingie on my TV'),
-                          ('here', 'Install or update Bingie in Kodi on this computer'),
+        for val, text in (('install', 'Install Bingie on my TV, or change its channels'),
+                          ('update', 'Update Bingie on my TV (keeps channels, lists and settings)'),
+                          ('here', 'Install Bingie in Kodi on this computer, or change its channels'),
+                          ('here_update', 'Update Bingie in Kodi on this computer'),
                           ('restore', 'Restore a backup of my Kodi settings on my TV')):
             tk.Radiobutton(rb, text=text, variable=self.mode, value=val, bg='white', activebackground='white',
                            anchor='w', highlightthickness=0).pack(anchor='w')
@@ -356,7 +361,8 @@ class WelcomePage(Page):
         self.status.configure(text='Preparing…')
 
         def prepare():
-            if mode == 'here':
+            self.st['update'] = None
+            if mode in ('here', 'here_update'):
                 if self.st['presets'] is None:
                     E.kit_zip()
                     self.st['presets'] = E.kit_presets()
@@ -365,6 +371,8 @@ class WelcomePage(Page):
                 self.st['kodi'] = local.version() if local.kind and local.kind != 'winstore' else \
                     ('store' if local.kind == 'winstore' else None)
                 self.st['dev'] = {'here': True, 'data_closed': False, 'model': 'computer'}
+                if mode == 'here_update':
+                    self.st['update'] = E.check_update(local)
                 return True
             if self.st['adb'] is None:
                 adb = E.Adb(E.find_adb())
@@ -373,7 +381,7 @@ class WelcomePage(Page):
                     raise E.Stop('adb does not start:\n%s' % out)
                 adb.run('start-server', serial=False, timeout=30)
                 self.st['adb'] = adb
-            if mode == 'install' and self.st['presets'] is None:
+            if mode in ('install', 'update') and self.st['presets'] is None:
                 E.kit_zip()
                 self.st['presets'] = E.kit_presets()
             return True
@@ -618,7 +626,9 @@ class ConnectPage(Page):
                 adb.serial = target
                 if not E.wait_authorized(adb, 60):
                     raise E.Stop('The TV did not allow the connection.')
-            dev = E.step_device(adb)
+            update = self.st['mode'] == 'update'
+            dev = E.step_device(adb, update=update)
+            self.st['update'] = E.check_update(adb, dev) if update else None
             return dev, dev['kodi'] if dev.get('vega') else E.kodi_version(adb)
 
         def done(res):
@@ -731,6 +741,9 @@ class ReadyPage(Page):
         dev, kodi, restore = self.st['dev'], self.st['kodi'], self.st['mode'] == 'restore'
         for w in (self.cb_upgrade, self.cb_backup, self.cb_confirm, self.cb_fresh):
             w.pack_forget()
+        if self.st['update']:
+            self.enter_update()
+            return
         if dev.get('here'):
             self.enter_here()
             return
@@ -782,6 +795,29 @@ class ReadyPage(Page):
         self.text.insert('1.0', '\n'.join(lines))
         self.text.configure(state='disabled')
 
+    def enter_update(self):
+        dev, up = self.st['dev'], self.st['update']
+        here, vega = dev.get('here'), dev.get('vega')
+        self.next_label = 'Update'
+        self.set_header('Ready to update', 'Setup is ready to update Bingie %s.'
+                        % ('in Kodi on this computer' if here else 'on your TV'))
+        lines = [] if here else ['TV:  %s %s' % (dev['brand'], dev['model']), '']
+        lines += ['Bingie setup:', '      ' + ('version %s › %s' % (up['kit'], up['new']) if up['kit'] else
+                                               'version %s will be installed' % up['new'])]
+        if not vega and not here and E.vtuple(up['kodi']) < E.vtuple(E.KODI_VERSION):
+            lines += ['Kodi:', '      version %s › %s' % (up['kodi'], E.KODI_VERSION)]
+        srcs = self.st['presets']['sources']
+        lines += ['', 'Kept as they are:', '      your channels' + (
+            ' (%s)' % ', '.join(srcs[s]['name'] for s in up['chosen']) if up['chosen'] else ''),
+            '      "Continue watching", the watchlist and all the settings', '',
+            'Kodi will be closed and restarted.']
+        if not vega:
+            self.cb_backup.pack(anchor='w')
+        self.text.configure(state='normal')
+        self.text.delete('1.0', 'end')
+        self.text.insert('1.0', '\n'.join(lines))
+        self.text.configure(state='disabled')
+
     def enter_here(self):
         kodi = self.st['kodi']
         self.next_label = 'Install'
@@ -812,6 +848,8 @@ class ReadyPage(Page):
     def can_next(self):
         if self.st['mode'] == 'restore':
             return self.confirm.get()
+        if self.st['update']:
+            return True
         if self.st['dev'].get('here'):
             kodi = self.st['kodi']
             if not kodi:
@@ -861,6 +899,8 @@ class WorkPage(Page):
             self.set_header('Restoring', 'Please wait while Setup puts the backup back on your TV.')
         elif self.st['mode'] == 'here':
             self.set_header('Installing', 'Please wait while Setup sets up Kodi on this computer.')
+        elif self.st['update']:
+            self.set_header('Updating', 'Please wait while Setup updates Bingie. Your lists and settings are kept.')
         self.wiz.run(self.work_restore if restore else self.work_install, self.done, self.failed)
 
     # engine events
@@ -871,7 +911,7 @@ class WorkPage(Page):
         self.logbox.insert('end', msg + '\n')
         self.logbox.see('end')
         if col == 'y':
-            where = 'Look at your screen: ' if self.st['mode'] == 'here' else 'Look at your TV: '
+            where = 'Look at your screen: ' if self.st['dev'].get('here') else 'Look at your TV: '
             self.attn.configure(text=where + msg.lstrip('➜ ').strip())
             self.attn.pack(fill='x', pady=(0, 8), before=self.logbox)
         elif msg.startswith('✔'):
@@ -907,10 +947,11 @@ class WorkPage(Page):
     # the work (worker thread)
     def work_install(self):
         adb, dev, st = self.st['adb'], self.st['dev'], self.st
+        update = bool(st['update'])
         if dev.get('here'):
             return self.work_here()
         if dev.get('vega'):
-            chosen = E.vega_channels(st['presets']['sources'], st['chosen'])
+            chosen = None if update else E.vega_channels(st['presets']['sources'], st['chosen'])
             self.mark(0, 3, 'Installing Kodi with Bingie and Stream4Me')
             E.vega_install(adb, chosen)
             self.mark(2, 3, 'Starting Kodi and checking')
@@ -921,7 +962,9 @@ class WorkPage(Page):
         plan = 6
         self.mark(0, plan, 'Checking Kodi')
         fresh = False
-        if not st['kodi'] or E.vtuple(st['kodi']) < E.KODI_MIN:
+        if update:
+            E.update_kodi(adb, dev)
+        elif not st['kodi'] or E.vtuple(st['kodi']) < E.KODI_MIN:
             self.mark(0, plan, 'Installing Kodi')
             E.install_kodi(adb, dev)
             fresh = not st['kodi']
@@ -930,8 +973,8 @@ class WorkPage(Page):
         if st.get('do_backup') and not fresh:
             self.mark(2, plan, 'Saving a backup of the Kodi settings')
             st['backup'] = E.make_backup(adb, dev)
-        self.mark(3, plan, 'Installing Stream4Me and Bingie')
-        kit = E.step_install(adb, st['chosen'])
+        self.mark(3, plan, 'Updating Bingie' if update else 'Installing Stream4Me and Bingie')
+        kit = E.step_install(adb, st['chosen'], update)
         self.mark(5, plan, 'Starting Kodi and checking')
         ok = E.step_start(adb, kit)
         self.wiz.q.put(('total', 100))
@@ -953,8 +996,8 @@ class WorkPage(Page):
         if st.get('do_backup') and not fresh:
             self.mark(2, plan, 'Saving a backup of the Kodi settings')
             st['backup'] = E.local_backup(local)
-        self.mark(3, plan, 'Installing Stream4Me and Bingie')
-        kit = E.step_install(local, st['chosen'])
+        self.mark(3, plan, 'Updating Bingie' if st['update'] else 'Installing Stream4Me and Bingie')
+        kit = E.step_install(local, st['chosen'], bool(st['update']))
         self.mark(5, plan, 'Starting Kodi and checking')
         ok = E.step_start(local, kit)
         self.wiz.q.put(('total', 100))
@@ -1004,6 +1047,18 @@ class FinishPage(Page):
             self.head.configure(text='Backup restored')
             self.body.configure(text='Kodi on your TV has its previous settings again and has been restarted.\n\n'
                                      'For safety you can now turn "USB debugging" off on the TV.')
+            return
+        if st['update']:
+            self.head.configure(text='Bingie is up to date' if res == 'ok' else 'Almost done')
+            text = ('Version %s is installed. Your channels, "Continue watching", watchlist and settings are as '
+                    'they were.' % st['update']['new'] if res == 'ok' else
+                    'Everything was copied, but Kodi did not confirm the end of the update. '
+                    'Usually closing and opening Kodi is enough.')
+            if not st['dev'].get('here'):
+                text += '\n\nFor safety you can now turn "USB debugging" off on the TV.'
+            if st.get('backup'):
+                text += '\n\nBackup of the old settings: ' + os.path.basename(st['backup'])
+            self.body.configure(text=text)
             return
         srcs, chosen = st['presets']['sources'], st['chosen']
         if st['dev'].get('vega'):

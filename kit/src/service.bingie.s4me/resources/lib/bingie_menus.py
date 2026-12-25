@@ -36,6 +36,9 @@ def row_path(source, row):
 
 CONTINUE = (s4me({'channel': MODULE, 'action': 'widget', 'row': 'continue'}) + RELOAD)
 CONTINUE_LABEL = 'Continue watching'
+WATCHLIST = (s4me({'channel': MODULE, 'action': 'watchlist'}) +
+             '&reload=$INFO[Window(Home).Property(bingie_s4me_watch_reload)]')
+WATCHLIST_LABEL = 'Watchlist'
 LIVE = 'pvr://channels/tv/*'              # every TV channel of every PVR add-on
 LIVE_LABEL = 'Live TV'
 SEARCH_FIRST = 'streamingcommunity'       # when chosen, the search window shows only its results
@@ -48,8 +51,17 @@ def shortcut(label, action, icon='', default_id=None):
             % (escape(label), d, escape(icon), escape(action)))
 
 
+HEADER = '<?xml version="1.0" encoding="utf-8"?>\n<shortcuts>\n'
+
+
 def doc(items):
-    return '<?xml version="1.0" encoding="utf-8"?>\n<shortcuts>\n%s</shortcuts>\n' % ''.join(items)
+    return HEADER + '%s</shortcuts>\n' % ''.join(items)
+
+
+def ours(text):
+    """True if this kit wrote the menu file; Bingie's own menu editor starts it differently
+    (<?xml version='1.0' encoding='UTF-8'?>), so a menu the user has edited is recognised."""
+    return text.replace('\r\n', '\n').startswith(HEADER)
 
 
 def menus(presets, chosen, light=False, live_rows=()):
@@ -80,6 +92,9 @@ def menus(presets, chosen, light=False, live_rows=()):
         'skin.bingie-tvshowhub.DATA.xml': doc([shortcut(CONTINUE_LABEL, CONTINUE)] + hub('tv')),
     }
 
+    # Bingie's "My list" page: the watchlist (Bingie's own needs Kodi's library or a Trakt account)
+    files['skin.bingie-mylisthub.DATA.xml'] = doc([shortcut(WATCHLIST_LABEL, WATCHLIST)])
+
     # Side menu: Bingie's entries + one entry per source opening the full channel
     side = [
         shortcut('$LOCALIZE[137]', 'ActivateWindow(1109,return)', 'shortcuts/search.png'),
@@ -94,7 +109,7 @@ def menus(presets, chosen, light=False, live_rows=()):
         side.append(shortcut('$LOCALIZE[31088]', 'ActivateWindow(1116,return)', 'shortcuts/antenna.png'))
     side += [
         shortcut('$LOCALIZE[31025]', 'ActivateWindow(1119,return)', 'shortcuts/categories.png'),
-        shortcut('$LOCALIZE[31534]', 'ActivateWindow(1114,return)', 'shortcuts/mylist.png'),
+        shortcut(WATCHLIST_LABEL, 'ActivateWindow(1114,return)', 'shortcuts/mylist.png'),
     ]
     files['skin.bingie-mainmenu.DATA.xml'] = doc(side)
 

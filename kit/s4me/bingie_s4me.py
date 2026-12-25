@@ -28,6 +28,10 @@
 #    (the kit's service adds it to the skin): the seasons, then one season's episodes:
 #      json = {"channel": "bingie_s4me", "action": "seasons"} + &cw_from= + the row item's path
 #      json = {"channel": "bingie_s4me", "action": "season_episodes", "title_id": ..., "season": ...}
+#
+# 6. "Watchlist": the titles chosen with the button in Bingie's info dialog
+#    (resources/lib/watchlist.py of the kit's service adds and removes them):
+#      json = {"channel": "bingie_s4me", "action": "watchlist"}
 # ------------------------------------------------------------
 
 import importlib, json, os, re, sys, threading, time  # noqa: E401
@@ -40,6 +44,8 @@ SC = 'streamingcommunity'
 CONTINUE_MAX = 30
 FINISHED_RATIO = 0.80  # fallback if S4Me's own "watched" mark is missing
 REMOVE_LABEL = 'Remove from Continue watching'
+WATCH_REMOVE_LABEL = 'Remove from watchlist'
+WATCH_RELOAD_PROP = 'bingie_s4me_watch_reload'
 RELOAD_PROP = 'bingie_s4me_reload'  # widget paths append &reload=$INFO[Window(Home).Property(...)]
 NEXT_PROP = 'bingie_s4me_next'      # the "Next episode" button runs this path (resources/lib/bingie_osd.py)
 NEXT_LABEL_PROP = 'bingie_s4me_next_label'
@@ -136,7 +142,8 @@ def _resolve(source, row_id):
 
 def mainlist(item):
     # browsable list of every row (handy for "Add widget" browsing in the skin)
-    lst = [Item(channel=ME, action='widget', row='continue', title='Continue watching', folder=True)]
+    lst = [Item(channel=ME, action='widget', row='continue', title='Continue watching', folder=True),
+           Item(channel=ME, action='watchlist', title='Watchlist', folder=True)]
     for s, p in _presets().items():
         lst += [Item(channel=ME, action='widget', source=s, row=r['id'], title='%s: %s' % (p['name'], r['label']),
                      folder=True) for r in p['rows']]
@@ -185,21 +192,19 @@ def search_row(item):
 
 # ------------------------------------------------------------ continue watching: storage
 
-def _store_path():
-    return os.path.join(config.get_data_path(), 'bingie_continue.json')
+CONTINUE_FILE, WATCH_FILE = 'bingie_continue.json', 'bingie_watchlist.json'
 
 
-def _load():
+def _load(name=CONTINUE_FILE):
     try:
-        with open(_store_path(), encoding='utf-8') as f:
+        with open(os.path.join(config.get_data_path(), name), encoding='utf-8') as f:
             return json.load(f)
     except Exception:
         return {}
 
 
-def _save(data):
-    import threading
-    path = _store_path()
+def _save(data, name=CONTINUE_FILE):
+    path = os.path.join(config.get_data_path(), name)
     # unique temp name: S4Me may run two playback monitors at once
     tmp = '%s.%s.%s.tmp' % (path, os.getpid(), threading.get_ident())
     try:
@@ -215,10 +220,10 @@ def _save(data):
             pass
 
 
-def _signal_reload():
+def _signal_reload(prop=RELOAD_PROP):
     try:
         import xbmc
-        xbmc.executebuiltin('SetProperty(%s,%s,home)' % (RELOAD_PROP, int(time.time())))
+        xbmc.executebuiltin('SetProperty(%s,%s,home)' % (prop, int(time.time())))
     except Exception:
         pass
 
@@ -617,6 +622,91 @@ def continue_remove(item):
     if data.pop(item.cw_key, None) is not None:
         _save(data)
     _signal_reload()
+    import xbmc
+    xbmc.executebuiltin('Container.Refresh')
+
+
+# ------------------------------------------------------------ watchlist
+
+def _watch_item(key, e):
+    """The Stream4Me item that opens a watchlist title: a film's sources, a series' episodes."""
+    name, il = e['name'], dict(e.get('infoLabels') or {})
+    movie = e['kind'] == 'movie'
+    if e['source'] != SC:
+        it = Item(**e['item'])
+    elif movie:
+        it = Item(channel=SC, action='findvideos', url='%s/it/iframe/%s' % (_sc_host(), e['title_id']))
+    elif e.get('slug'):
+        it = Item(channel=SC, action='episodios', url='%s/it/titles/%s-%s' % (_sc_host(), e['title_id'], e['slug']))
+    else:                                      # the site did not tell the series' page: search it when opened
+        it = Item(channel=ME, action='open_title', source=SC, cw_name=name, kind='tvshow')
+    il['mediatype'] = e['kind']
+    il['title' if movie else 'tvshowtitle'] = name
+    if not movie:
+        il['title'] = name                     # what Kodi shows as the title of a series
+    it.infoLabels = il
+    it.title, it.fulltitle = name, name
+    it.thumbnail, it.fanart = e.get('poster') or '', e.get('fanart') or ''
+    it.wl_key = key                            # its episodes inherit it: the button then knows the series
+    it.context = [{'title': WATCH_REMOVE_LABEL, 'action': 'watchlist_remove', 'channel': ME, 'wl_key': key}]
+    return it
+
+
+def _complete(e):
+    """Look up what the button could not know: a series' page on the site and, for one added
+    from an episode, the series' own details. True if the entry changed."""
+    changed = False
+    if e['source'] == SC and e['kind'] != 'movie' and not e.get('slug'):
+        try:
+            e['slug'] = _load().get('sc:%s' % e['title_id'], {}).get('slug') or _find_slug(e['title_id'], e['name'])
+            changed = bool(e['slug'])
+        except Exception:
+            import traceback
+            logger.error(traceback.format_exc())
+    if e.get('bare'):
+        try:
+            from core import tmdb
+            it = Item(contentType='tvshow', contentSerieName=e['name'], fulltitle=e['name'], infoLabels=e['infoLabels'])
+            it.contentType, it.contentSerieName = 'tvshow', e['name']
+            tmdb.set_infoLabels_item(it, True)
+            if it.infoLabels['plot']:
+                e['infoLabels'] = {k: v for k, v in it.infoLabels.items() if k not in ('fanarts', 'posters')}
+                e['poster'], e['fanart'] = e.get('poster') or it.thumbnail, e.get('fanart') or it.fanart
+                e['bare'] = False
+                changed = True
+        except Exception:
+            import traceback
+            logger.error(traceback.format_exc())
+    return changed
+
+
+def watchlist(item):
+    """The titles of the watchlist, the last one added first."""
+    _ensure_hook()
+    data = _load(WATCH_FILE)
+    done = {k: e for k, e in data.items() if _complete(e)}
+    if done:
+        now = _load(WATCH_FILE)                # the button may have changed the list meanwhile
+        now.update({k: e for k, e in done.items() if k in now})
+        _save(now, WATCH_FILE)
+    itemlist = []
+    for key in sorted(data, key=lambda k: data[k].get('ts', 0), reverse=True):
+        try:
+            itemlist.append(_watch_item(key, data[key]))
+        except Exception:                      # one bad entry must not hide the others
+            import traceback
+            logger.error(traceback.format_exc())
+    if not itemlist:
+        _end_empty()
+        return None
+    return itemlist
+
+
+def watchlist_remove(item):
+    data = _load(WATCH_FILE)
+    if data.pop(item.wl_key, None) is not None:
+        _save(data, WATCH_FILE)
+    _signal_reload(WATCH_RELOAD_PROP)
     import xbmc
     xbmc.executebuiltin('Container.Refresh')
 
