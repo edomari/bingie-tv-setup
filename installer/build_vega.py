@@ -9,7 +9,7 @@ Stream4Me and the Stream4Me settings templates added to its payload. Kodi
 enables the add-on on its first start (it is listed as an optional system add-on
 in addon-manifest.xml) and the add-on then sets everything up.
 
-Needs the Vega SDK (`vega` on PATH) and a Vega build of Kodi already staged into
+Needs the Vega SDK (`vega` on PATH), npm and a Vega build of Kodi already staged into
 the app folder by its stage.sh (default: ~/Vega/xbmc/tools/vega-native). The
 add-on is put there only for the build and removed again afterwards.
 
@@ -83,6 +83,12 @@ def main():
         raise SystemExit('No staged Kodi in %s: run its stage.sh first.' % kodi)
     if not shutil.which('vega'):
         raise SystemExit('The Vega SDK command `vega` is not on PATH.')
+
+    # `vega build` only packages what is already compiled: without these two, changes to the app's
+    # sources or a newly staged libkodi.so would silently stay out of the package
+    print('compiling the app…')
+    for script, folder in (('build:native', os.path.join(app, 'turbo-module')), ('build:release', app)):
+        subprocess.run(['npm', 'run', script], cwd=folder, check=True)
 
     ver, built = kit_build()
     dest = os.path.join(kodi, 'addons', ADDON)

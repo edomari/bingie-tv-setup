@@ -12,6 +12,7 @@
 #include "VegaHost.h"
 #include "application/AppInboundProtocol.h"
 #include "input/keyboard/XBMC_keysym.h"
+#include "utils/log.h"
 
 #include <cstring>
 
@@ -45,6 +46,10 @@ constexpr KeyMapping KEYS[] = {
     {"forward", XBMCK_MEDIA_FASTFORWARD, 0},
     {"skip_backward", XBMCK_MEDIA_PREV_TRACK, 0},
     {"skip_forward", XBMCK_MEDIA_NEXT_TRACK, 0},
+    // Kodi's own volume: the only one there is on a screen the remote cannot control.
+    {"volume_up", XBMCK_VOLUME_UP, 0},
+    {"volume_down", XBMCK_VOLUME_DOWN, 0},
+    {"mute", XBMCK_VOLUME_MUTE, 0},
 };
 } // namespace
 
@@ -77,6 +82,7 @@ extern "C" void kodi_vega_key(const char* name, int down)
 {
   if (!name)
     return;
+  CLog::Log(LOGDEBUG, "Vega key: {} {}", name, down ? "down" : "up");
   for (const auto& key : KEYS)
   {
     if (std::strcmp(key.name, name) != 0)
