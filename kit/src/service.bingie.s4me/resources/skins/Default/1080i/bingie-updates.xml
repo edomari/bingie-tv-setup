@@ -2,6 +2,8 @@
 <!-- the "Updates" page (updates.py); fonts and textures are Bingie's -->
 <window>
 	<defaultcontrol always="true">9102</defaultcontrol>
+	<!-- without it Kodi 21 on Android closes the page but leaves its picture on the screen until the next key -->
+	<animation effect="fade" start="100" end="0" time="200">WindowClose</animation>
 	<controls>
 		<control type="image">
 			<width>1920</width>
