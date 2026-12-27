@@ -50,7 +50,8 @@ extern "C"
                                                              const char* tempDir);
 
   /*! Feeds a remote button to Kodi. name is the React Native TV event type
-   *  ("up", "select", "back", "playpause", ...). Safe to call from any thread. */
+   *  ("up", "select", "back", "playpause", ...), or "app_background" / "app_foreground" when the
+   *  app leaves or returns to the screen. Safe to call from any thread. */
   __attribute__((visibility("default"))) void kodi_vega_key(const char* name, int down);
 }
 

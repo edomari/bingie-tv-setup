@@ -10,16 +10,23 @@
 
 #include "cores/AudioEngine/AESinkFactory.h"
 #include "cores/AudioEngine/Utils/AEUtil.h"
+#include "dialogs/GUIDialogKaiToast.h"
 #include "utils/log.h"
 #include "windowing/vega/VegaHost.h"
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 
 using KODI::WINDOWING::VEGA::GetHost;
 
 namespace
 {
+// Opening attempts that failed in a row. The system's audio service, once stuck, answers no app
+// until the device restarts; tell the user instead of playing without sound.
+std::atomic<int> g_failedOpens{0};
+constexpr int FAILED_OPENS_TO_WARN = 2;
+
 bool HostHasAudio()
 {
   const KodiVegaHost* host = GetHost();
@@ -83,8 +90,14 @@ bool CAESinkVega::Initialize(AEAudioFormat& format, std::string& device)
                         static_cast<int>(format.m_channelLayout.Count()), &m_bufferFrames))
   {
     CLog::Log(LOGERROR, "CAESinkVega: host could not open the audio output");
+    if (++g_failedOpens == FAILED_OPENS_TO_WARN)
+      CGUIDialogKaiToast::QueueNotification(CGUIDialogKaiToast::Error, "No sound",
+                                            "The Fire TV's audio is stuck: restart the Fire TV",
+                                            15000);
     return false;
   }
+
+  g_failedOpens = 0;
 
   // Feed the output in chunks of a tenth of its buffer.
   format.m_frameSize = format.m_channelLayout.Count() * (CAEUtil::DataFormatToBits(format.m_dataFormat) >> 3);

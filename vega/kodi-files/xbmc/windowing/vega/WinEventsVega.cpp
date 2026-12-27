@@ -11,9 +11,14 @@
 #include "ServiceBroker.h"
 #include "VegaHost.h"
 #include "application/AppInboundProtocol.h"
+#include "application/ApplicationComponents.h"
+#include "application/ApplicationPlayer.h"
+#include "cores/AudioEngine/Interfaces/AE.h"
 #include "input/keyboard/XBMC_keysym.h"
+#include "messaging/ApplicationMessenger.h"
 #include "utils/log.h"
 
+#include <atomic>
 #include <cstring>
 
 std::mutex CWinEventsVega::m_mutex;
@@ -51,6 +56,53 @@ constexpr KeyMapping KEYS[] = {
     {"volume_down", XBMCK_VOLUME_DOWN, 0},
     {"mute", XBMCK_VOLUME_MUTE, 0},
 };
+
+bool g_resumePlayback = false; // main thread only
+// Not IAE::IsSuspended(): pausing a stream of the suspended engine resets that.
+std::atomic<bool> g_audioSuspended{false};
+
+// Another app is in front. An output left open there keeps the audio focus and, if Vega OS then
+// ends the app, the system's audio service can stop answering every app until a restart.
+void OnBackground()
+{
+  // At once and from this thread: frames, and with them messages, are slow in the background.
+  IAE* ae = CServiceBroker::GetActiveAE();
+  if (ae && !g_audioSuspended.exchange(true))
+    ae->Suspend();
+
+  static KODI::MESSAGING::ThreadMessageCallback pausePlayback{
+      [](void*)
+      {
+        const auto player = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+        if (player->IsPlaying() && !player->IsPaused())
+        {
+          g_resumePlayback = true;
+          CServiceBroker::GetAppMessenger()->SendMsg(TMSG_MEDIA_PAUSE_IF_PLAYING);
+        }
+      },
+      nullptr};
+  if (const auto messenger = CServiceBroker::GetAppMessenger())
+    messenger->PostMsg(TMSG_CALLBACK, -1, -1, &pausePlayback);
+}
+
+void OnForeground()
+{
+  static KODI::MESSAGING::ThreadMessageCallback resumePlayback{
+      [](void*)
+      {
+        IAE* ae = CServiceBroker::GetActiveAE();
+        if (ae && g_audioSuspended.exchange(false))
+          ae->Resume();
+        const bool resume = g_resumePlayback;
+        g_resumePlayback = false;
+        const auto player = CServiceBroker::GetAppComponents().GetComponent<CApplicationPlayer>();
+        if (resume && player->IsPlaying())
+          CServiceBroker::GetAppMessenger()->SendMsg(TMSG_MEDIA_UNPAUSE);
+      },
+      nullptr};
+  if (const auto messenger = CServiceBroker::GetAppMessenger())
+    messenger->PostMsg(TMSG_CALLBACK, -1, -1, &resumePlayback);
+}
 } // namespace
 
 void CWinEventsVega::Push(const XBMC_Event& event)
@@ -83,6 +135,12 @@ extern "C" void kodi_vega_key(const char* name, int down)
   if (!name)
     return;
   CLog::Log(LOGDEBUG, "Vega key: {} {}", name, down ? "down" : "up");
+  // Not buttons: the app's state, sent the same way.
+  if (std::strcmp(name, "app_background") == 0)
+    return OnBackground();
+  if (std::strcmp(name, "app_foreground") == 0)
+    return OnForeground();
+
   for (const auto& key : KEYS)
   {
     if (std::strcmp(key.name, name) != 0)

@@ -36,6 +36,18 @@ export const App = () => {
     }
   });
 
+  // Kodi pauses and closes its audio output while another app is in front.
+  useEffect(() => {
+    const sub = appState.addAppStateListener('change', (state: any) => {
+      if (state === 'background') {
+        KodiServer.key('app_background', true);
+      } else if (state === 'active') {
+        KodiServer.key('app_foreground', true);
+      }
+    });
+    return () => sub.remove();
+  }, [appState]);
+
   // Back belongs to Kodi, which exits from its power menu.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {

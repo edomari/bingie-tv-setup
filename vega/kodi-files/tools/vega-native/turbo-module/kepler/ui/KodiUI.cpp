@@ -168,6 +168,7 @@ struct AudioOut {
   apmf::Ptr<apmf::iface::com::amazon::apmf::ISubscription> focusSub, streamSub;
   int sampleRate = 0;
   int frameBytes = 0;
+  bool opened = false;
   bool started = false;
   unsigned writeFailures = 0;
   int64_t lastPresented = -1;
@@ -176,6 +177,13 @@ struct AudioOut {
   // written to the stream.
   std::vector<uint8_t> stage;
   size_t nativeBytes = 0;
+  // The delay is worked out here. While the stream was asked for it with every
+  // packet, the system's audio service stopped answering within minutes, until
+  // the device restarted.
+  Clock::time_point playEnd;
+  Clock::duration bufferTime{0}, ringTime{0};
+  int latencyMs = 0;
+  unsigned buffersSent = 0;
 
   bool open(int rate, int channels, int* bufferFrames) {
     close();
@@ -211,12 +219,15 @@ struct AudioOut {
         close();
         return false;
       }
+      opened = true;
       streamSub = playback->addAudioStreamEventListener(events);
       sampleRate = rate;
       frameBytes = channels * 2;
       nativeBytes = static_cast<size_t>(minFrames) * frameBytes;
       stage.clear();
       stage.reserve(nativeBytes);
+      bufferTime = std::chrono::microseconds(1000000LL * minFrames / rate);
+      ringTime = bufferTime * std::max(minCount, 8);
       *bufferFrames = minFrames * std::max(minCount, 8);
       Log("audio open " + std::to_string(rate) + " Hz, " + std::to_string(channels) + " ch, " +
           std::to_string(minFrames) + " x " + std::to_string(std::max(minCount, 8)) + " frames");
@@ -238,7 +249,26 @@ struct AudioOut {
     started = true;
     lastPresented = -1;
     lastProgress = Clock::now();
+    playEnd = lastProgress;
+    buffersSent = 0;
     return true;
+  }
+
+  // Accounts for a buffer the stream took; a write that had to wait left the ring full.
+  void sent(Clock::time_point before) {
+    const auto now = Clock::now();
+    const bool waited = now - before > std::chrono::milliseconds(2);
+    playEnd = std::max(playEnd, now) + bufferTime;
+    if (waited || playEnd > now + ringTime)
+      playEnd = now + ringTime;
+    // The latency is known only once the stream runs.
+    if (++buffersSent == 1 || buffersSent == 32) {
+      try {
+        latencyMs = playback->getLatencyInMs();
+      } catch (const std::exception&) {
+      }
+      Log("audio latency " + std::to_string(latencyMs) + " ms");
+    }
   }
 
   // The stream stops consuming data after it has run dry (Kodi drains it
@@ -272,12 +302,15 @@ struct AudioOut {
       if (events->died)
         return false;
       std::string why;
+      const auto before = Clock::now();
       try {
         const int n = playback->write(apmf::ArrayView<const uint8_t>(stage.data(), stage.size()));
         if (n > 0) {
           stage.erase(stage.begin(), stage.begin() + std::min(static_cast<size_t>(n), stage.size()));
-          if (stage.empty())
+          if (stage.empty()) {
+            sent(before);
             return true;
+          }
           continue;
         }
         why = "returned " + std::to_string(n);
@@ -310,15 +343,12 @@ struct AudioOut {
   }
 
   int delayMs() {
-    if (!playback)
+    if (!playback || !started)
       return 0;
-    try {
-      const int bytes = playback->getNumBytesInPipeline() + static_cast<int>(stage.size());
-      const int queued = frameBytes && sampleRate ? bytes / frameBytes * 1000 / sampleRate : 0;
-      return playback->getLatencyInMs() + queued;
-    } catch (const std::exception&) {
-      return 0;
-    }
+    const auto queued = std::max(playEnd - Clock::now(), Clock::duration::zero());
+    const int staged = static_cast<int>(stage.size()) / frameBytes * 1000 / sampleRate;
+    return latencyMs + staged +
+           static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(queued).count());
   }
 
   // Plays out what is queued, then stops the stream; the next write starts it.
@@ -331,8 +361,7 @@ struct AudioOut {
     }
     stage.clear();
     try {
-      for (int i = 0; i < 200 && playback->getNumBytesInPipeline() > 0; ++i)
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      std::this_thread::sleep_until(playEnd);
       playback->pause();
       playback->flush();
     } catch (const std::exception& e) {
@@ -342,18 +371,23 @@ struct AudioOut {
   }
 
   void close() {
-    try {
-      if (playback) {
-        if (started)
-          playback->pause();
-        playback->flush();
-        playback->stop();
+    // Every step on its own: a failing one must not leave the stream or the focus behind.
+    auto step = [](const char* what, auto&& action) {
+      try {
+        action();
+      } catch (const std::exception& e) {
+        Log(std::string("audio close, ") + what + ": " + e.what());
       }
-      if (session)
-        session->releaseAudioFocus();
-    } catch (const std::exception& e) {
-      Log(std::string("audio close: ") + e.what());
+    };
+    if (playback && opened) {
+      if (started)
+        step("pause", [&] { playback->pause(); });
+      step("flush", [&] { playback->flush(); });
+      step("stop", [&] { playback->stop(); });
+      Log("audio closed");
     }
+    if (session)
+      step("release focus", [&] { session->releaseAudioFocus(); });
     stage.clear();
     streamSub = nullptr;
     focusSub = nullptr;
@@ -361,6 +395,7 @@ struct AudioOut {
     session = nullptr;
     events = nullptr;
     started = false;
+    opened = false;
   }
 };
 using KodiMainFn = int (*)(const KodiVegaHost*, const char*, const char*, const char*);

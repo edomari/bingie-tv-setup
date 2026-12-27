@@ -68,6 +68,7 @@ S4ME_URL = 'https://github.com/stream4me/addon/archive/stable.zip'
 S4ME_REPO = ('S4me repo', 'https://stream4me.github.io/repo/')   # Kodi File manager source for Stream4Me
 # Vega OS Fire TV sticks: Kodi is a .vpkg with Bingie + Stream4Me inside (installer/build_vega.py)
 VEGA_APP = 'tv.kodi.vega'
+VEGA_HOME = 'com.amazon.smplighthouse.launcher.main'    # the Fire TV's home screen
 VEGA_PKG = 'BingieTV-Kodi-Vega-armv7.vpkg'
 VEGA_URL = 'https://github.com/edomari/bingie-tv-setup/releases/latest/download/' + VEGA_PKG
 VEGA_PORT = 47900                               # the kit in Kodi asks 127.0.0.1:47900 for the channels (adb reverse)
@@ -1896,6 +1897,10 @@ def vega_package():
 
 
 def vega_stop_kodi(adb):
+    # Home first: Kodi then closes its audio output. Ended with it open, it can leave the audio
+    # of the whole stick stuck until a restart.
+    adb.sh('vmsgr send pkg://%s' % VEGA_HOME)
+    time.sleep(3)
     adb.sh('vlcm terminate-app --force --pkg-id %s' % VEGA_APP)
     time.sleep(2)
 
