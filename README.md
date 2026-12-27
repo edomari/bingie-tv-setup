@@ -25,6 +25,7 @@ only thing done on the TV itself is turning on debugging. In about 10 minutes th
   - "Continue watching";
   - a **Watchlist** page in the side menu: "Add to watchlist" is in the page of every film and series, next to "Play" and "More episodes";
   - an entry per channel in the side menu;
+  - **Categories** in the side menu lists StreamingCommunity's films and series of each genre, the most watched first (when you pick that channel);
   - search results only from the channels you pick (only StreamingCommunity's when you pick it), not from TMDb;
   - a "Next episode" button in the player for StreamingCommunity series;
   - Up during a video opens the player menu at its top row (instead of Kodi's 10-minute jump);
@@ -198,6 +199,7 @@ volume the remote cannot control.
 | `kit/src/service.bingie.s4me/resources/lib/bingie_menus.py` | builds Bingie's Skin Shortcuts menus for the chosen channels (used by the service and the installer) |
 | `kit/src/service.bingie.s4me/resources/lib/bingie_osd.py` | adds the "Next episode" button to Bingie's player menu (the service re-applies it at every Kodi start) |
 | `kit/src/service.bingie.s4me/resources/lib/bingie_info.py` | adds the "Episodes" tab and the watchlist button to Bingie's info dialog (re-applied the same way) |
+| `kit/src/service.bingie.s4me/resources/lib/bingie_categories.py` | points Bingie's "Categories" page at StreamingCommunity's genres (re-applied the same way) |
 | `kit/src/service.bingie.s4me/updates.py` | the "Updates" page; `resources/lib/bingie_update.py` downloads, checks and installs `BingieTV-Update-<version>.zip` from the latest release |
 | `kit/setup.json` | the oldest Kodi (and Vega OS package) that needs no update with Setup: raise it when a release changes them |
 | `kit/src/service.bingie.s4me/resources/lib/watchlist.py` | what the watchlist button runs: adds a title or takes it out (`bingie_watchlist.json` in Stream4Me's profile folder) |

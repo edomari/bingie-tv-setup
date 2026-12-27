@@ -32,6 +32,10 @@
 # 6. "Watchlist": the titles chosen with the button in Bingie's info dialog
 #    (resources/lib/watchlist.py of the kit's service adds and removes them):
 #      json = {"channel": "bingie_s4me", "action": "watchlist"}
+#
+# 7. Bingie's "Categories" page: StreamingCommunity's titles of a genre
+#    (resources/lib/bingie_categories.py of the kit's service points the page here):
+#      json = {"channel": "bingie_s4me", "action": "category", "kind": "movie", "genres": [4, 11]}
 # ------------------------------------------------------------
 
 import importlib, json, os, re, sys, threading, time  # noqa: E401
@@ -184,6 +188,44 @@ def search_row(item):
         except Exception:
             import traceback
             logger.error(traceback.format_exc())
+    if not itemlist:
+        _end_empty()
+        return None
+    return itemlist
+
+
+# ------------------------------------------------------------ categories
+
+CATEGORY_PAGE = 20     # titles per page: with "More titles" three full rows, under Bingie's limit of 25 per list
+SITE_PAGE = 60         # titles per page of the site's archive: a multiple of CATEGORY_PAGE
+
+
+def category(item):
+    """StreamingCommunity's films (kind movie) or series (kind tv) of any of item.genres, the most
+    watched first. item.offset: the title to start from. item.limit: only so many titles (the
+    background of the list of categories)."""
+    _ensure_hook()
+    itemlist = []
+    try:
+        mod = _module(SC)
+        offset, count = int(item.offset or 0), int(item.limit or CATEGORY_PAGE)
+        url = '%s/it/archive?type=%s&sort=views&page=%d' % (_sc_host(), item.kind, offset // SITE_PAGE + 1)
+        url += ''.join('&genre[]=%s' % g for g in item.genres)
+        if item.country:
+            url += '&country[]=%s' % item.country
+        props = _sc_data(url)['props']
+        first = offset % SITE_PAGE
+        base = Item(channel=SC)
+        itemlist = [mod.makeItem(n, t, base) for n, t in enumerate(props['titles'][first:first + count])]
+        from core import support
+        support.tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
+        if itemlist and not item.limit and offset + count < int(props.get('totalCount') or 0):
+            itemlist.append(Item(channel=ME, action='category', kind=item.kind, genres=item.genres,
+                                 country=item.country, offset=offset + count, title='More titles',
+                                 thumbnail=support.thumb(), folder=True))
+    except Exception:
+        import traceback
+        logger.error(traceback.format_exc())
     if not itemlist:
         _end_empty()
         return None

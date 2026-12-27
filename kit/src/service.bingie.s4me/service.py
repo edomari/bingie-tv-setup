@@ -761,10 +761,12 @@ def special_here():
 
 def patch_skin():
     """Add this kit's buttons to Bingie: "Next episode" in the player menu, the "Episodes" tab and the
-    watchlist button in the info dialog; "My list" becomes the watchlist. True if a file changed."""
+    watchlist button in the info dialog; "My list" becomes the watchlist; "Categories" lists
+    StreamingCommunity's titles. True if a file changed."""
     import sys
     sys.path.insert(0, os.path.join(HERE, 'resources', 'lib'))
-    import bingie_info, bingie_osd  # noqa: E401
+    import bingie_categories, bingie_info, bingie_menus, bingie_osd  # noqa: E401
+    categories = bingie_menus.SEARCH_FIRST in chosen_sources()[1]      # StreamingCommunity chosen
     watch = special_here() + '/resources/lib/watchlist.py'
     dialog = 'IncludesDialogVideoInfo.xml'
     changed = False
@@ -780,7 +782,9 @@ def patch_skin():
              'the empty watchlist\'s text'),
             ('IncludesHomeWidgets.xml', bingie_info.patch_watch_list, bingie_info.LIST_NEW, 'the watchlist\'s list'),
             ('IncludesHomeBingie.xml', bingie_info.patch_watch_focus, bingie_info.WATCH_MARK,
-             'the empty watchlist\'s focus')):
+             'the empty watchlist\'s focus'),
+            ('IncludesPaths.xml', lambda t: bingie_categories.patch(t, categories),
+             bingie_categories.MARK if categories else '', 'StreamingCommunity in "Categories"')):
         path = os.path.join(ADDONS_DIR, SKIN, '1080i', name)
         try:
             with open(path, encoding='utf-8') as f:
@@ -795,7 +799,7 @@ def patch_skin():
                 f.write(new)
             os.replace(tmp, path)
             changed = True
-            log('%s: added %s' % (name, what))
+            log('%s: changed for %s' % (name, what))
         except OSError as e:
             log('%s not patched: %s' % (name, e), xbmc.LOGWARNING)
     return changed
