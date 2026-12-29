@@ -403,10 +403,10 @@ def record_progress(item, actual_time, total_time, marked):
     finished = actual_time >= total_time * FINISHED_RATIO if total_time else bool(marked)
     with _record_lock:
         track['ended'] = True
-        _record(item, actual_time, total_time, finished, marked=marked)
+        _record(item, actual_time, total_time, finished, marked=marked, known_next=track.get('next'))
 
 
-def _record(item, actual_time, total_time, finished, marked=True, reload=True):
+def _record(item, actual_time, total_time, finished, marked=True, reload=True, known_next=None):
     """Put the title in "Continue watching"; a finished film leaves it, a finished episode gives way to the next."""
     source = _source_of(item)
     if not source:
@@ -464,13 +464,18 @@ def _record(item, actual_time, total_time, finished, marked=True, reload=True):
         if finished:
             if source == SC:
                 try:
-                    nxt = _next_episode(entry)
+                    nxt = known_next or _next_episode(entry)
                 except Exception:
+                    # no network, or the site does not answer: the series stays, at this episode
                     import traceback
                     logger.error(traceback.format_exc())
-                    nxt = None
+                    entry['finished'] = False
+                    data[key] = entry
+                    _save(data)
+                    _signal_reload()
+                    return
                 if not nxt:
-                    # series completed (or next unknown): drop it
+                    # series completed: drop it
                     data.pop(key, None)
                     _save(data)
                     _signal_reload()
@@ -525,8 +530,9 @@ def _episode_entry(item):
 def playback_started(item):
     """Called by S4Me's playback monitor once playback runs: follow it, and offer the next episode, if any."""
     _clear_next()
+    track = {}
     if _source_of(item):
-        track = _tracks[id(item)] = {}
+        _tracks[id(item)] = track
         threading.Thread(target=_follow, args=(item, track)).start()
     try:
         entry = _episode_entry(item)
@@ -537,6 +543,7 @@ def playback_started(item):
         return
     if not nxt:
         return
+    track['next'] = nxt                        # for record_progress: the network may be gone by then
     path = 'plugin://plugin.video.s4me/?' + Item(
         channel=ME, action='play_next', title_id=entry['title_id'], slug=entry['slug'], name=entry['name'],
         season=nxt['season'], episode=nxt['episode'], episode_id=nxt['episode_id'], ep_title=nxt['ep_title'],
