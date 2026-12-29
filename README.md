@@ -22,7 +22,7 @@ only thing done on the TV itself is turning on debugging. In about 10 minutes th
 - **InputStream Adaptive** from Kodi's official repository, which StreamingCommunity's videos need (installed by the kit at Kodi's first start, without asking);
 - the **Bingie** skin with all its dependencies, built around the channels you pick, in the order you pick:
   - rows on Home and in the Movies and TV Shows hubs, only from the channels you pick (Bingie's own Trakt and IMDb rows are left out: without a video library they open nothing);
-  - "Continue watching";
+  - "Continue watching"; the page of a film or episode says where you stopped, next to "Play";
   - a **Watchlist** page in the side menu: "Add to watchlist" is in the page of every film and series, next to "Play" and "More episodes";
   - an entry per channel in the side menu;
   - **Categories** in the side menu lists StreamingCommunity's films and series of each genre, the most watched first (when you pick that channel);

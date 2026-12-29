@@ -3,6 +3,7 @@
 
 Run by the skin (bingie_info.patch_watch adds the calls and the button):
     RunScript(watchlist.py,state,<path of the item>)    when the dialog opens: sets the button's label
+                                                        and the time next to "Play" (where the user stopped)
     RunScript(watchlist.py,toggle,<path of the item>)   the button: adds the title or takes it out
     RunScript(watchlist.py,closed)                      when the dialog closes on the watchlist page
 
@@ -23,6 +24,7 @@ ME = 'bingie_s4me'
 SC = 'streamingcommunity'
 S4ME_URL = 'plugin://plugin.video.s4me/?'
 LABEL_PROP = 'bingie_s4me_watch_label'       # the button shows while this home window property is set
+RESUME_PROP = 'bingie_s4me_resume'           # shown next to "Play" (bingie_info.patch_resume)
 RELOAD_PROP = 'bingie_s4me_watch_reload'     # part of the list's path: a new value reloads the page
 EMPTY_CONTROL = 9714                         # on the empty page (bingie_info.FOCUS_XML)
 ADD, REMOVE = 'Add to watchlist', 'Remove from watchlist'
@@ -114,6 +116,18 @@ def toggle(path, key, entry):
     return key in data
 
 
+def resume_time(item, key, progress):
+    """Where the user stopped in this film or episode ("42:40", "1:05:09"), or ''. progress: "Continue
+    watching", which remembers the last episode of each series."""
+    entry = progress.get(key) or {}
+    il = item.get('infoLabels') or {}
+    if entry.get('kind') != 'movie' and any(str(il.get(k)) != str(entry.get(k)) for k in ('season', 'episode')):
+        return ''
+    m, s = divmod(int(entry.get('played') or 0), 60)
+    h, m = divmod(m, 60)
+    return ('%d:%02d:%02d' % (h, m, s) if h else '%d:%02d' % (m, s)) if h or m or s else ''
+
+
 def focus_empty_page():
     """If the last title was just taken out, move the focus from the list, now empty, to EMPTY_CONTROL.
     The page reads the list again in its own time: wait for it, some seconds at most."""
@@ -139,7 +153,8 @@ def main():
     with open(os.path.join(os.path.dirname(here), 'payload', 'sources.json'), encoding='utf-8') as f:
         sources = json.load(f)['sources']
     action, path = sys.argv[1], ','.join(sys.argv[2:])
-    key, entry = make_entry(decode(path), sources)
+    item = decode(path)
+    key, entry = make_entry(item, sources)
     win = xbmcgui.Window(10000)
     if not key:
         win.clearProperty(LABEL_PROP)
@@ -149,6 +164,8 @@ def main():
         win.setProperty(RELOAD_PROP, str(time.time()))
     else:
         listed = key in load(store)
+        win.setProperty(RESUME_PROP, resume_time(item, key, load(
+            os.path.join(os.path.dirname(store), 'bingie_continue.json'))))
     win.setProperty(LABEL_PROP, REMOVE if listed else ADD)
 
 

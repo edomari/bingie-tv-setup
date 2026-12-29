@@ -772,9 +772,11 @@ def patch_skin():
     changed = False
     for name, patch, done, what in (
             ('IncludesOSD.xml', bingie_osd.patch, bingie_osd.MARK, 'the "Next episode" button'),
+            ('VideoFullScreen.xml', bingie_osd.patch_stop, bingie_osd.STOP_NEW, 'Back always stops the video'),
             ('IncludesBingie.xml', bingie_info.patch_details, bingie_info.OPEN, 'details hidden behind the tab'),
             (dialog, bingie_info.patch_dialog, bingie_info.MARK, 'the "Episodes" tab'),
             (dialog, lambda t: bingie_info.patch_watch(t, watch), bingie_info.WATCH_MARK, 'the watchlist button'),
+            (dialog, bingie_info.patch_resume, bingie_info.RESUME, 'the time next to "Play"'),
             ('DialogVideoInfo.xml', lambda t: bingie_info.patch_watch_load(t, watch), bingie_info.WATCH_MARK,
              'the watchlist button\'s state'),
             ('IncludesBingie.xml', bingie_info.patch_watch_title, bingie_info.TITLE_NEW, 'the "Watchlist" title'),

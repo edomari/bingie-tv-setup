@@ -12,7 +12,8 @@
 #
 # 3. "Continue watching": S4Me's playback monitor
 #    (platformcode/xbmc_videolibrary.py) calls record_progress() when
-#    playback stops. We remember the last episode / film per title.
+#    playback stops. We remember the last episode / film per title. While it
+#    plays, _follow() saves too: at a pause, on leaving the video, every minute.
 #      json = {"channel": "bingie_s4me", "action": "widget", "row": "continue"}
 #    S4Me itself stores the resume point (db['viewed']) and asks to resume.
 #    StreamingCommunity titles open the exact episode (and know the next one);
@@ -46,7 +47,8 @@ from platformcode import config, logger
 ME = 'bingie_s4me'
 SC = 'streamingcommunity'
 CONTINUE_MAX = 30
-FINISHED_RATIO = 0.80  # fallback if S4Me's own "watched" mark is missing
+FINISHED_RATIO = 0.92  # as Kodi itself; S4Me's "watched" mark comes at 80%, 12 minutes before the end of an hour
+SAVE_EVERY = 60        # seconds between two saves while a title plays
 REMOVE_LABEL = 'Remove from Continue watching'
 WATCH_REMOVE_LABEL = 'Remove from watchlist'
 WATCH_RELOAD_PROP = 'bingie_s4me_watch_reload'
@@ -349,15 +351,71 @@ def _source_of(item):
     return None
 
 
+_tracks = {}                    # id(item) -> what _follow() knows of the title that plays
+_record_lock = threading.Lock()
+
+
+def _follow(item, track):
+    """Thread: save the position while the title plays, so that it is in "Continue watching" also when
+    playback never ends properly (left paused in the background, Kodi closed by the system)."""
+    import xbmc
+    player, monitor = xbmc.Player(), xbmc.Monitor()
+    playing_file, saved, was_paused, was_full = None, time.time(), False, False
+    while True:
+        try:
+            if not player.isPlaying():
+                return
+            name = player.getPlayingFile()
+            if playing_file not in (None, name):
+                return                         # another video
+            playing_file = name
+            pos, total = player.getTime(), player.getTotalTime()
+        except Exception:
+            return                             # stopped between two calls
+        if total > 0:
+            track['pos'] = (pos, total)
+            paused = xbmc.getCondVisibility('Player.Paused')
+            full = xbmc.getCondVisibility('Window.IsActive(fullscreenvideo)')
+            left = was_full and not full
+            if (paused and not was_paused) or left or (not paused and time.time() - saved >= SAVE_EVERY):
+                saved = time.time()
+                try:
+                    with _record_lock:
+                        if track.get('ended'):
+                            return
+                        if pos < total * FINISHED_RATIO:     # the end is handled once, by record_progress
+                            _record(item, pos, total, False, reload=left)
+                except Exception:
+                    import traceback
+                    logger.error(traceback.format_exc())
+            was_paused, was_full = paused, full
+        if monitor.waitForAbort(1):
+            return
+
+
 def record_progress(item, actual_time, total_time, marked):
     """Called by S4Me's playback monitor when playback ends."""
     if item.bingie_next:
         _clear_next(item.bingie_next)
+    track = _tracks.pop(id(item), {})
+    if track.get('pos'):
+        actual_time, total_time = track['pos']     # S4Me stops counting at its "watched" mark
+    finished = actual_time >= total_time * FINISHED_RATIO if total_time else bool(marked)
+    with _record_lock:
+        track['ended'] = True
+        _record(item, actual_time, total_time, finished, marked=marked)
+
+
+def _record(item, actual_time, total_time, finished, marked=True, reload=True):
+    """Put the title in "Continue watching"; a finished film leaves it, a finished episode gives way to the next."""
     source = _source_of(item)
     if not source:
         return
+    if marked and not finished:
+        # S4Me saves the resume point itself, but clears it at its "watched" mark
+        from platformcode import platformtools
+        platformtools.set_played_time(item.clone(played_time=actual_time))
     is_movie = item.contentType == 'movie'
-    finished = bool(marked) or (total_time and actual_time >= total_time * FINISHED_RATIO)
     il = dict(item.infoLabels or {})
     name = item.contentSerieName or item.contentTitle or item.fulltitle or il.get('tvshowtitle') or il.get('title') or ''
 
@@ -428,7 +486,8 @@ def record_progress(item, actual_time, total_time, marked):
     for k in sorted(data, key=lambda k: data[k].get('ts', 0), reverse=True)[CONTINUE_MAX:]:
         data.pop(k, None)
     _save(data)
-    _signal_reload()
+    if reload:
+        _signal_reload()
     logger.info('%s: recorded' % ME, key, entry.get('season'), entry.get('episode'), entry['played'])
 
 
@@ -464,8 +523,11 @@ def _episode_entry(item):
 
 
 def playback_started(item):
-    """Called by S4Me's playback monitor once playback runs: offer the next episode, if any."""
+    """Called by S4Me's playback monitor once playback runs: follow it, and offer the next episode, if any."""
     _clear_next()
+    if _source_of(item):
+        track = _tracks[id(item)] = {}
+        threading.Thread(target=_follow, args=(item, track)).start()
     try:
         entry = _episode_entry(item)
         nxt = _next_episode(entry) if entry else None

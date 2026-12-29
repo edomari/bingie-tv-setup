@@ -15,6 +15,7 @@ It also adds the watchlist (resources/lib/watchlist.py keeps it):
 
     patch_watch(text, script) -> IncludesDialogVideoInfo.xml text: the "Add to watchlist" button
     patch_watch_load(text, script) -> DialogVideoInfo.xml text: asks for the button when the dialog opens
+    patch_resume(text) -> IncludesDialogVideoInfo.xml text: "Play" also says where the user stopped
     patch_watch_title(text) -> IncludesBingie.xml text: Bingie's "My list" page is called "Watchlist"
     patch_watch_empty(text) -> Custom_1114_MyList_Hub.xml text: what the empty page says
     patch_watch_list(text) -> IncludesHomeWidgets.xml text: the page's list also stays there when empty
@@ -231,9 +232,11 @@ LOAD_ANCHOR = re.compile(r'[ \t]*<onload\b')
 LOAD_BLOCK = re.compile(r'\t%s\n(?:\t<on(?:un)?load\b[^\n]*(?:bingie_s4me|watchlist\.py)[^\n]*\n)+' % re.escape(WATCH_MARK))
 LOAD_XML = '''	{mark}
 	<onload>ClearProperty(bingie_s4me_watch_label,Home)</onload>
+	<onload>ClearProperty(bingie_s4me_resume,Home)</onload>
 	<onload condition="String.StartsWith(ListItem.FileNameAndPath,plugin://plugin.video.s4me/)">RunScript({script},state,$ESCINFO[ListItem.FileNameAndPath])</onload>
 	<onunload condition="Window.IsActive(1114)">RunScript({script},closed)</onunload>
 	<onunload>ClearProperty(bingie_s4me_watch_label,Home)</onunload>
+	<onunload>ClearProperty(bingie_s4me_resume,Home)</onunload>
 '''
 TITLE_OLD = '<value condition="Window.IsActive(1114)">[CAPITALIZE]$LOCALIZE[31534][/CAPITALIZE]</value>'
 TITLE_NEW = '<value condition="Window.IsActive(1114)">Watchlist</value>'
@@ -261,6 +264,28 @@ def patch_watch_load(text, script):
     if WATCH_MARK in text or not first:
         return text
     return text[:first.start()] + LOAD_XML.format(mark=WATCH_MARK, script=script) + text[first.start():]
+
+
+RESUME = '$INFO[Window(Home).Property(bingie_s4me_resume), · ,]'      # set by watchlist.py
+PLAY_BUTTON = re.compile(r'<control type="radiobutton" id="(?:80|90)">.*?</control>', re.S)
+WIDE = '<width>660</width>'                # the other buttons: 550; room for "Play Season 10: Episode 12 · 1:12:05"
+BUTTON_LIST = re.compile(r'(<control type="grouplist" id="8000">\s*<width>)550(</width>)')     # cuts its buttons at its width
+
+
+def patch_resume(text):
+    """The time next to the labels of "Play" and "Resume"."""
+    def button(m):
+        b = m.group(0)
+        if RESUME not in b:
+            b = b.replace('</label>', RESUME + '</label>', 1)
+        if WIDE not in b:                  # before the include with the usual width: Kodi takes the first
+            b = b.replace('>', '>\n\t\t\t\t\t\t\t\t' + WIDE, 1)
+        return b
+    start = text.find('<include name="BingieInfo">')
+    if start < 0:
+        return text
+    return text[:start] + BUTTON_LIST.sub(
+        r'\g<1>800\2', PLAY_BUTTON.sub(button, text[start:], count=2), count=1)
 
 
 def patch_watch_title(text):

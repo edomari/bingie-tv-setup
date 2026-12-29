@@ -10,6 +10,7 @@ next one and puts a plugin path that plays it in the home window property NEXT_P
 and runs that path.
 
     patch(text) -> IncludesOSD.xml text with the button (unchanged if it already has it)
+    patch_stop(text) -> VideoFullScreen.xml text that stops the video whenever it is left
 
 The service applies it at every Kodi start (a Bingie update replaces the file).
 """
@@ -63,3 +64,14 @@ def patch(text):
     for pos, add in edits:
         text = text[:pos] + add + text[pos:]
     return text.replace(CLASSIC_NEXT, CLASSIC_NEW.format(**fmt))
+
+
+# Leaving a video stops it (Bingie's "ForceVideoPlaybackStop"), except while the player menu's info
+# panel is on: the video then stayed paused behind the lists and "Continue watching" never got it.
+STOP_OLD = ('condition="!VideoPlayer.Content(livetv) + Skin.HasSetting(ForceVideoPlaybackStop) + '
+            '![Skin.HasSetting(EnableOSDInfo)]"')
+STOP_NEW = 'condition="!VideoPlayer.Content(livetv) + Skin.HasSetting(ForceVideoPlaybackStop)"'
+
+
+def patch_stop(text):
+    return text.replace(STOP_OLD, STOP_NEW)
